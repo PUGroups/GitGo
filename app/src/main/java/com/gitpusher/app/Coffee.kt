@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -59,10 +60,19 @@ private val coffee = Color(0xFFFFC439)
 @Composable
 fun CoffeeButton(vm: MainViewModel) {
     var open by remember { mutableStateOf(false) }
-    Button(
-        onClick = { open = true }, modifier = Modifier.fillMaxWidth().height(52.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = coffee, contentColor = Color(0xFF2B1D00)),
-    ) { Text(vm.t("☕ اشترِ لي قهوة", "☕ Buy me a coffee"), fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+    val ink = Color(0xFF2B1D00)
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFFFFD66B), Color(0xFFFFB020))))
+            .clickable { open = true }.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(48.dp).background(ink, CircleShape), contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_cup, coffee, 26.dp) }
+        Column(Modifier.weight(1f)) {
+            Text(vm.t("اشترِ لي قهوة", "Buy me a coffee"), color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("RedotPay · Binance", color = ink.copy(alpha = 0.75f), fontSize = 12.sp)
+        }
+    }
     if (open) CoffeeDialog(vm) { open = false }
 }
 
@@ -90,7 +100,10 @@ private fun CoffeeDialog(vm: MainViewModel, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {
         Surface(shape = RoundedCornerShape(28.dp), color = scheme.surface) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(vm.t("☕ ادعم GitGo", "☕ Support GitGo"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Glyph(R.drawable.ic_cup, coffee, 26.dp)
+                    Text(vm.t("ادعم GitGo", "Support GitGo"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -125,8 +138,8 @@ private fun CoffeeDialog(vm: MainViewModel, onClose: () -> Unit) {
                     Image(painterResource(wallet.qr), contentDescription = "QR", modifier = Modifier.size(210.dp).clip(RoundedCornerShape(16.dp)))
                     LtrAddress(wallet.value)
                     Text(
-                        wallet.network?.let { vm.t("⚠️ USDT على شبكة $it فقط", "⚠️ USDT on $it only") }
-                            ?: vm.t("⚠️ تأكد من المعرّف قبل الإرسال", "⚠️ Check the ID before sending"),
+                        wallet.network?.let { vm.t("USDT على شبكة $it فقط", "USDT on $it only") }
+                            ?: vm.t("تأكد من المعرّف قبل الإرسال", "Check the ID before sending"),
                         color = scheme.error, fontSize = 12.sp, textAlign = TextAlign.Center,
                     )
                     Button(onClick = { confirming = wallet }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(vm.t("نسخ", "Copy")) }

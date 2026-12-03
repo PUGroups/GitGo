@@ -4,69 +4,53 @@
 
 # GitGo
 
-**من ملف ZIP إلى GitHub... بلمسة واحدة، ومن هاتفك.**
+**From ZIP to GitHub, right from your phone.**
 
-*From ZIP to GitHub, right from your phone.*
-
-`Kotlin` · `Jetpack Compose` · `Android 8+` · `العربية / English`
+`Kotlin` · `Jetpack Compose` · `Android 8+` · `Arabic / English`
 
 </div>
 
 ---
 
-بلا حاسوب وبلا أوامر Git: اختر ملف مشروعك المضغوط، وحدّد المستودع، واضغط **ارفع الآن**.
+No computer and no Git commands: pick your files, choose a repository, and push.
 
-## ✨ المميزات
-- 🔄 **تحديث ذكي:** يرفع الملفات الجديدة والمتغيرة فقط ويحافظ على التاريخ
-- ➕ **إضافة فقط** أو ⚡ **رفع إجباري** عند الحاجة
-- 📎 **إضافة ملفات ومجلدات** إلى أي مسار، وحدها أو مع الـ ZIP
-- 🔖 **إرسال التاغ وحده** أو مع الملفات، مع Release أو بدونه
-- 📂 **إذن التخزين (اختياري):** لاختيار أي مجلد، ومنه Download، من متصفح داخل التطبيق
-- 👀 **معاينة** التغييرات قبل رفعها
-- 🏷️ **إصدارات:** وسم وعنوان ووصف، مع خيار المسودة والإصدار التجريبي
-- 📦 إنشاء مستودع جديد، عام أو خاص
-- 🔐 **دخول آمن** عبر صفحة GitHub، دون أن يرى التطبيق كلمة مرورك
-- 🧹 يتجاهل `node_modules` و`.git` والملفات الزائدة تلقائيًا
+## Features
+- **Smart update:** uploads only new and changed files and keeps history
+- **Add only** or **force push** when needed
+- **Files and folders:** upload them to any path, on their own or with a ZIP
+- **Tags:** send a tag on its own or with files, with or without a Release
+- **Releases:** title, notes, draft and pre-release options
+- **Preview** changes before pushing
+- **Connected repository card**, progress bar and live console
+- Create a new public or private repository
+- **Sign in** through GitHub's own page or with a token
+- **Optional storage access** to pick any folder, including Download
+- Skips `.git`, `node_modules` and other junk files
 
-## 🇬🇧 English
-Push a zipped project to GitHub from your Android phone: smart updates, change preview, releases with tags and notes, new repository creation, and sign-in through GitHub's own page.
+## Setup
 
----
+### 1. Create an OAuth App (once)
+1. GitHub > Settings > Developer settings > OAuth Apps > New OAuth App
+2. Name: GitGo. Homepage URL and Callback URL: your repository URL
+3. Turn on **Enable Device Flow** and save
+4. Copy the **Client ID** (no Client Secret is needed)
 
-# 🛠️ الإعداد
+### 2. Add the Client ID
+Set `OAUTH_CLIENT_ID` in `.github/workflows/build.yml` to your own Client ID.
 
-## 1. أنشئ OAuth App (مرة واحدة)
-1. GitHub ← Settings ← Developer settings ← OAuth Apps ← New OAuth App
-2. الاسم: GitGo، و Homepage و Callback URL: رابط مستودعك
-3. فعّل **Enable Device Flow** ثم احفظ
-4. انسخ **Client ID** (لا تحتاج Client Secret)
+### 3. Build
+Push the project to `main`, then download `GitGo-apk` from the Actions tab.
+Pushing a tag such as `v1.0.0` attaches the APK to that release.
 
-## 2. أضف الـ Client ID
-في المستودع: Settings ← Secrets and variables ← Actions ← **Variables** ← `OAUTH_CLIENT_ID`
-(أو اتركه واكتبه داخل التطبيق)
+### 4. Signing key
+A fixed key is embedded in `.github/workflows/build.yml`, so updates install over the previous version.
+**Warning:** the key is public, so anyone can sign an APK with it. Only install APKs downloaded from this repository's releases.
 
-## 3. البناء
-ارفع المشروع إلى الفرع `main`، ثم من تبويب Actions نزّل `GitGo-apk`.
-دفع وسم مثل `v1.0.0` يرفق الـ APK بالإصدار.
+Note: pushing files under `.github/workflows` needs a token with the `workflow` scope.
 
-## 4. مفتاح التوقيع
-المفتاح ثابت ومضمّن في `.github/workflows/build.yml`، فلا يلزم أي إعداد، والتحديثات تُثبَّت فوق النسخة السابقة.
-**تنبيه:** المفتاح علني، ويمكن لأي شخص توقيع APK به. ثبّت فقط النسخ المنزّلة من إصدارات المستودع الرسمي.
+## Buy me a coffee
 
-ملاحظة: رفع ملف `.github/workflows` يحتاج توكن بصلاحية `workflow`.
-
-
-أيقونات الواجهة من [GitHub Octicons](https://github.com/primer/octicons) (رخصة MIT، انظر `docs/OCTICONS-LICENSE.txt`). شعار GitHub علامة تجارية لـ GitHub.
-
-## 📄 الترخيص
-
-[Apache License 2.0](LICENSE): يمكنك استخدام المشروع وتعديله ونشره، بشرط إرفاق الترخيص والإبقاء على حقوق النشر ومحتوى ملف [NOTICE](NOTICE) الذي يذكر المصدر.
-
-GitGo تطبيق مستقل، غير تابع لـ GitHub ولا معتمد منها.
-
-## ☕ اشترِ لي قهوة / Buy me a coffee
-
-| الطريقة | الشبكة | العنوان |
+| Method | Network | Address |
 |---|---|---|
 | RedotPay ID | - | `1835444852` |
 | RedotPay USDT | Tron (TRC20) | `TFnaGWKEeWD4hdv1XdWM3WghK7pAdvQg7h` |
@@ -75,4 +59,12 @@ GitGo تطبيق مستقل، غير تابع لـ GitHub ولا معتمد من
 | Binance USDT | TON | `UQA02pjpMsdX6sHBt5XjocTp_EL5Km1V2bKJ-KUD1Rcz-g-J` |
 | Binance USDT | Solana | `6uk8Vx39RK7piSmfuskP7qRQ42LZytoAjfkkDrv747Gp` |
 
-أرسل USDT على الشبكة المذكورة فقط.
+Send USDT only on the network shown.
+
+## Credits and license
+
+Licensed under the [Apache License 2.0](LICENSE). You may use, modify and share the project if you include the license, keep the copyright notices and keep the attribution in [NOTICE](NOTICE).
+
+Interface icons: [GitHub Octicons](https://github.com/primer/octicons) (MIT, see `docs/OCTICONS-LICENSE.txt`).
+
+GitGo is an independent app, not affiliated with or endorsed by GitHub.

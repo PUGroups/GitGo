@@ -151,7 +151,7 @@ private fun Screen(vm: MainViewModel) {
             AppTab.values().forEach { item ->
                 val badge = when (item) {
                     AppTab.FILES -> ((vm.fileList?.files?.size ?: 0) + vm.added.size).takeIf { it > 0 }?.let { if (it > 999) "999+" else "$it" }
-                    AppTab.TAG -> if (vm.sendTag) "✓" else null
+                    AppTab.TAG -> if (vm.sendTag) "1" else null
                     AppTab.PUSH -> if (vm.busy) "…" else null
                     else -> null
                 }
