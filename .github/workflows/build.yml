@@ -25,22 +25,25 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Restore signing key
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      - name: Generate public release keystore
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Secret KEYSTORE_BASE64 is missing. See README (signing key)."
-            exit 1
-          fi
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          keytool -genkeypair \
+            -alias release \
+            -keyalg RSA \
+            -keysize 2048 \
+            -storetype PKCS12 \
+            -keystore "$RUNNER_TEMP/release.p12" \
+            -validity 10000 \
+            -dname "CN=GitPusher, OU=OpenSource, O=GitPusher, L=World, S=State, C=US" \
+            -storepass "android123456" \
+            -keypass "android123456"
 
       - name: Build signed APK
         run: gradle :app:assembleRelease --stacktrace
         env:
           OAUTH_CLIENT_ID: Ov23limtymoXtfh0T5ye
           KEYSTORE_FILE: ${{ runner.temp }}/release.p12
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_PASSWORD: android123456
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk GitPusher.apk
