@@ -15,6 +15,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -345,92 +346,144 @@ private fun RowScope.ActionButton(icon: Int, label: String, tone: Color, enabled
     }
 }
 
-private class RunLog(val lines: List<Line>, val errors: String)
+private const val LOG_LINES = 300
 
-/** The lines that explain a failure: compiler and runner errors, and Gradle's summary. */
-private fun failureLines(all: List<String>): List<String> {
+private class LogPart(val lines: List<Line>, val count: Int)
+private class RunLog(val errors: LogPart, val warnings: LogPart, val full: LogPart)
+
+private fun isError(line: String) = line.startsWith("e: ") || "##[error]" in line || line.startsWith("error:", true) ||
+    (line.startsWith("> Task ") && line.endsWith(" FAILED"))
+
+private fun isWarning(line: String) = line.startsWith("w: ") || "##[warning]" in line || line.startsWith("warning:", true) ||
+    line.startsWith("npm warn", true) || line.startsWith("Deprecated Gradle features")
+
+/** Indexes of the lines that explain a failure, including Gradle's summary. */
+private fun errorIndexes(all: List<String>): List<Int> {
     val keep = sortedSetOf<Int>()
     all.forEachIndexed { i, line ->
-        if (line.startsWith("e: ") || "##[error]" in line || line.startsWith("error:", true)) keep.add(i)
+        if (isError(line)) keep.add(i)
         if (line.startsWith("* What went wrong")) keep.addAll(i until minOf(i + 6, all.size))
     }
-    return keep.take(80).map { all[it] }
+    return keep.toList()
 }
 
-/** Jobs, steps and the end of each finished job's log for one run; failures are repeated first. */
+/** Errors, warnings and the end of the log of each job, at most [LOG_LINES] lines of each per job. */
 private suspend fun runLog(vm: MainViewModel, id: Long): RunLog = vm.withRepo { api, base ->
-    val lines = ArrayList<Line>()
-    val errors = StringBuilder()
+    val errors = ArrayList<Line>()
+    val warnings = ArrayList<Line>()
+    val full = ArrayList<Line>()
+    var errorCount = 0
+    var warningCount = 0
     api.get("$base/actions/runs/$id/jobs")["jobs"].asJsonArray.map { it.asJsonObject }.forEach { job ->
         val (mark, color) = state(job)
-        lines.add(Line("$mark ${job.text("name")}", color))
-        job.get("steps")?.asJsonArray?.map { it.asJsonObject }?.forEach { step ->
+        val title = Line("$mark ${job.text("name")}", color)
+        val steps = job.get("steps")?.asJsonArray?.map { it.asJsonObject }.orEmpty()
+        full.add(title)
+        steps.forEach { step ->
             val (stepMark, stepColor) = state(step)
-            lines.add(Line("  $stepMark ${step.text("name")}", stepColor))
+            full.add(Line("  $stepMark ${step.text("name")}", stepColor))
         }
-        if (job.text("status") == "completed") {
-            lines.add(Line("", plain))
-            try {
-                val all = api.text("$base/actions/jobs/${job.text("id")}/logs").lines()
-                    .map { it.replace(Regex("^\\S+Z "), "").replace(Regex("\u001B\\[[0-9;]*m"), "") }
-                if (job.text("conclusion") == "failure") {
-                    val found = failureLines(all)
-                    // Without a recognised error line, the end of the log is the best clue.
-                    val report = found.ifEmpty { all.takeLast(40) }
-                    errors.append("Job: ${job.text("name")}\n")
-                    job.get("steps")?.asJsonArray?.map { it.asJsonObject }?.filter { it.text("conclusion") == "failure" }
-                        ?.forEach { errors.append("Failed step: ${it.text("name")}\n") }
-                    report.forEach { errors.append(it).append('\n') }
-                    errors.append('\n')
-                    found.forEach { lines.add(Line(it, red)) }
-                    if (found.isNotEmpty()) lines.add(Line("", plain))
-                }
-                all.takeLast(300).forEach { lines.add(Line(it, if (it.startsWith("e: ") || "##[error]" in it) red else plain)) }
-            } catch (e: Exception) {
-                lines.add(Line("Log unavailable: ${e.message}", red))
-            }
+        val failedSteps = steps.filter { it.text("conclusion") == "failure" }.map { Line("Failed step: ${it.text("name")}", red) }
+        if (job.text("status") != "completed") return@forEach
+        full.add(Line("", plain))
+        val all = try {
+            api.text("$base/actions/jobs/${job.text("id")}/logs").lines()
+                .map { it.replace(Regex("^\\S+Z "), "").replace(Regex("\u001B\\[[0-9;]*m"), "") }
+        } catch (e: Exception) {
+            full.add(Line("Log unavailable: ${e.message}", red))
+            if (job.text("conclusion") == "failure") { errors.add(title); errors.addAll(failedSteps); errors.add(Line("Log unavailable: ${e.message}", red)) }
+            return@forEach
         }
+        // Each line keeps its number in the job's log.
+        fun line(i: Int): Line {
+            val text = all[i]
+            val tone = when { isError(text) -> red; isWarning(text) -> yellow; else -> plain }
+            return Line("${i + 1}  $text", tone)
+        }
+        val failed = job.text("conclusion") == "failure"
+        val foundErrors = errorIndexes(all)
+        if (failed || foundErrors.isNotEmpty()) {
+            errors.add(title)
+            errors.addAll(failedSteps)
+            errorCount += foundErrors.size
+            // Without a recognised error line, the end of the log is the best clue.
+            val shown = if (foundErrors.isEmpty()) all.indices.toList().takeLast(40) else foundErrors.takeLast(LOG_LINES)
+            shown.forEach { errors.add(line(it)) }
+            errors.add(Line("", plain))
+        }
+        val foundWarnings = all.indices.filter { isWarning(all[it]) }
+        if (foundWarnings.isNotEmpty()) {
+            warnings.add(title)
+            warningCount += foundWarnings.size
+            foundWarnings.takeLast(LOG_LINES).forEach { warnings.add(line(it).let { found -> Line(found.text, yellow) }) }
+            warnings.add(Line("", plain))
+        }
+        all.indices.toList().takeLast(LOG_LINES).forEach { full.add(line(it)) }
     }
-    if (lines.isEmpty()) lines.add(Line("No jobs", plain))
-    RunLog(lines, errors.toString().trim())
+    if (full.isEmpty()) full.add(Line("No jobs", plain))
+    RunLog(LogPart(errors, errorCount), LogPart(warnings, warningCount), LogPart(full, full.size))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LogDialog(vm: MainViewModel, run: RunItem, onClose: () -> Unit) {
     var log by remember(run.id) { mutableStateOf<RunLog?>(null) }
+    var failure by remember(run.id) { mutableStateOf<String?>(null) }
+    // 0 errors, 1 warnings, 2 full log.
+    var view by remember(run.id) { mutableStateOf(2) }
     val context = LocalContext.current
-    fun copy(text: String) {
-        // The clipboard cannot take very large text; the end of a log matters most.
-        context.getSystemService(ClipboardManager::class.java)
-            .setPrimaryClip(ClipData.newPlainText("GitGoUp Actions log", "${vm.repo} run #${run.number}\n\n" + text.takeLast(100_000)))
-        Toast.makeText(context, vm.t("تم النسخ", "Copied"), Toast.LENGTH_SHORT).show()
-    }
     LaunchedEffect(run.id) {
-        log = try {
-            runLog(vm, run.id)
+        try {
+            val loaded = runLog(vm, run.id)
+            view = if (loaded.errors.lines.isNotEmpty()) 0 else 2
+            log = loaded
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            RunLog(listOf(Line(e.message ?: e.javaClass.simpleName, red)), "")
+            failure = e.message ?: e.javaClass.simpleName
         }
     }
+    val part = log?.let { listOf(it.errors, it.warnings, it.full)[view] }
     Dialog(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF0D1117)).padding(12.dp)) {
-            Text("\u2066#${run.number} ${run.name}\u2069", color = plain, fontWeight = FontWeight.Bold)
-            if (log == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                LazyColumn(Modifier.fillMaxWidth().height(360.dp).padding(vertical = 8.dp)) {
-                    items(log?.lines.orEmpty()) { Text(it.text, color = it.color, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
-                }
-            }
+            Text("⁦#${run.number} ${run.name}⁩", color = plain, fontWeight = FontWeight.Bold)
+            if (log == null && failure == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            failure?.let { Text(it, color = red, fontSize = 12.sp) }
             log?.let { loaded ->
-                if (loaded.errors.isNotEmpty()) Button(onClick = { copy(loaded.errors) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(vm.t("نسخ سجل الفشل", "Copy failure log"))
-                }
-                OutlinedButton(onClick = { copy(loaded.lines.joinToString("\n") { it.text }) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(vm.t("نسخ السجل المعروض", "Copy shown log"))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        Triple(vm.t("الأخطاء", "Errors") + " (${loaded.errors.count})", red, 0),
+                        Triple(vm.t("التحذيرات", "Warnings") + " (${loaded.warnings.count})", yellow, 1),
+                        Triple(vm.t("السجل", "Log"), plain, 2),
+                    ).forEach { (label, tone, index) ->
+                        FilterChip(
+                            selected = view == index, onClick = { view = index }, label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(labelColor = tone, selectedLabelColor = tone, selectedContainerColor = tone.copy(alpha = 0.2f)),
+                        )
+                    }
                 }
             }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                // A new list per view, so each one opens at its top.
+                key(view) {
+                    LazyColumn(Modifier.fillMaxWidth().height(340.dp).padding(vertical = 8.dp)) {
+                        items(part?.lines.orEmpty()) { Text(it.text, color = it.color, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                    }
+                }
+            }
+            if (part != null && part.lines.isEmpty()) Text(
+                if (view == 0) vm.t("لا توجد أخطاء", "No errors") else vm.t("لا توجد تحذيرات", "No warnings"), color = plain,
+            )
+            Button(
+                onClick = {
+                    // The clipboard cannot take very large text; the end of a log matters most.
+                    val text = part?.lines.orEmpty().joinToString("\n") { it.text }.takeLast(100_000)
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("GitGoUp Actions log", "${vm.repo} run #${run.number}\n\n$text"))
+                    Toast.makeText(context, vm.t("تم النسخ", "Copied"), Toast.LENGTH_SHORT).show()
+                },
+                enabled = part?.lines?.isNotEmpty() == true, modifier = Modifier.fillMaxWidth(),
+            ) { Text(listOf(vm.t("نسخ الأخطاء", "Copy errors"), vm.t("نسخ التحذيرات", "Copy warnings"), vm.t("نسخ السجل", "Copy log"))[view]) }
             TextButton(onClick = onClose) { Text(vm.t("إغلاق", "Close")) }
         }
     }
