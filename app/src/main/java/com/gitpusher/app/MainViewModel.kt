@@ -39,6 +39,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var device by mutableStateOf<DeviceCode?>(null)
         private set
     val repos = mutableStateListOf<String>()
+    var hasSavedSession by mutableStateOf(store.load() != null)
+        private set
+    var signingIn by mutableStateOf(false)
+        private set
+    var openedCode: String? = null // so the browser opens automatically only once per code
     private var authJob: Job? = null
 
     // repository
@@ -91,18 +96,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private suspend fun signIn(value: String) {
+        signingIn = true
         try {
             val api = GitHubApi(transport, value)
-            val user = io { api.get("/user") }
+            val response = io { api.raw("GET", "/user") }
+            if (!response.ok) throw ApiException(response.status, response.message)
+            val user = response.obj
             token = value
             login = user["login"].asString
             store.save(value)
+            hasSavedSession = true
+            // Only classic and OAuth tokens report scopes; fine-grained tokens send no header.
+            val scopes = response.headers["x-oauth-scopes"]?.split(',')?.map { it.trim() }
+            if (scopes != null && "repo" !in scopes) error = t("التوكن ينقصه صلاحية repo", "The token is missing the repo scope")
             loadRepos()
         } catch (e: Exception) {
-            if ((e as? ApiException)?.status == 401) store.clear()
-            else token = value
-            error = e.message
-        }
+            if ((e as? ApiException)?.status == 401) {
+                if (store.load() == value) { store.clear(); hasSavedSession = false }
+                error = t("التوكن غير صالح", "Invalid token")
+            } else error = e.message
+        } finally { signingIn = false }
+    }
+
+    fun signInWithToken(value: String) {
+        val clean = value.trim()
+        if (clean.isEmpty()) { error = t("الصق التوكن أولًا", "Paste the token first"); return }
+        if (signingIn) return
+        cancelLogin()
+        viewModelScope.launch { signIn(clean) }
     }
 
     fun retrySignIn() { store.load()?.let { viewModelScope.launch { signIn(it) } } }
@@ -159,7 +180,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelLogin() { authJob?.cancel(); device = null }
 
     fun logout() {
-        cancelLogin(); store.clear(); token = null; login = null; repos.clear(); plan = null; result = null
+        cancelLogin(); store.clear(); hasSavedSession = false; token = null; login = null; repos.clear(); plan = null; result = null
     }
 
     fun editRepo(value: String) { repo = value; plan = null }

@@ -2,6 +2,10 @@ package com.gitpusher.app
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +29,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,37 +127,91 @@ private fun Toggle(title: String, hint: String?, checked: Boolean, onChange: (Bo
     }
 }
 
+/** Opens Chrome when it is installed, otherwise the default browser. */
+private fun openInChrome(context: Context, url: String): Boolean {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    return try {
+        context.startActivity(Intent(intent).setPackage("com.android.chrome")); true
+    } catch (e: ActivityNotFoundException) {
+        try { context.startActivity(intent); true } catch (e2: ActivityNotFoundException) { false }
+    }
+}
+
+private fun copyAndOpen(context: Context, vm: MainViewModel, code: String, url: String) {
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("GitHub code", code))
+    if (!openInChrome(context, url)) vm.error = url
+}
+
 @Composable
 private fun Account(vm: MainViewModel) {
-    val uri = LocalUriHandler.current
-    val context = LocalContext.current
-    Section(vm.t("الحساب", "Account")) {
-        val login = vm.login
-        val code = vm.device
-        if (login != null) {
+    val login = vm.login
+    if (login != null) {
+        Section(vm.t("الحساب", "Account")) {
             Text("✓ @$login", color = Color(0xFF8FD19A))
             TextButton(onClick = vm::logout, enabled = !vm.busy) { Text(vm.t("تسجيل الخروج", "Log out")) }
-        } else if (code != null) {
-            Text(vm.t("انسخ الرمز، افتح GitHub، سجّل الدخول ببريدك وكلمة المرور، ثم الصق الرمز ووافق.", "Copy the code, open GitHub, sign in with your email and password, paste the code and approve."))
+        }
+    } else {
+        LoginOption(vm)
+        TokenOption(vm)
+        if (vm.signingIn) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (vm.hasSavedSession) TextButton(onClick = vm::retrySignIn) { Text(vm.t("إعادة محاولة الجلسة المحفوظة", "Retry saved session")) }
+    }
+}
+
+@Composable
+private fun LoginOption(vm: MainViewModel) {
+    val context = LocalContext.current
+    val code = vm.device
+    LaunchedEffect(code?.deviceCode) {
+        if (code != null && vm.openedCode != code.deviceCode) {
+            vm.openedCode = code.deviceCode
+            copyAndOpen(context, vm, code.userCode, code.url)
+        }
+    }
+    Section(vm.t("١. تسجيل الدخول", "1. Login")) {
+        if (code == null) {
+            Text(vm.t("تُفتح صفحة GitHub في Chrome لتوافق على التحكم في مستودعاتك.", "GitHub opens in Chrome so you can approve access to your repositories."), color = muted, fontSize = 13.sp)
+            if (vm.builtInClientId.isEmpty()) Field("OAuth Client ID", vm.clientId, { vm.clientId = it })
+            Button(onClick = vm::startLogin, enabled = !vm.signingIn, modifier = Modifier.fillMaxWidth()) { Text("Login with GitHub") }
+        } else {
+            Text(vm.t("نُسخ الرمز. الصقه في صفحة GitHub ثم اضغط Authorize وارجع إلى هنا.", "The code is copied. Paste it on the GitHub page, press Authorize, then come back."))
             Text(code.userCode, fontSize = 32.sp, fontFamily = FontFamily.Monospace, color = accent, modifier = Modifier.align(Alignment.CenterHorizontally))
-            Button(
-                onClick = {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("GitHub code", code.userCode))
-                    try { uri.openUri(code.url) } catch (e: Exception) { vm.error = code.url }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(vm.t("نسخ الرمز وفتح GitHub", "Copy code and open GitHub")) }
+            Button(onClick = { copyAndOpen(context, vm, code.userCode, code.url) }, modifier = Modifier.fillMaxWidth()) {
+                Text(vm.t("فتح Chrome مجددًا", "Open Chrome again"))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(vm.t("بانتظار الموافقة…", "Waiting for approval…"), Modifier.weight(1f).padding(horizontal = 10.dp))
                 TextButton(onClick = vm::cancelLogin) { Text(vm.t("إلغاء", "Cancel")) }
             }
-        } else {
-            Text(vm.t("يتم الدخول في صفحة GitHub نفسها، والتطبيق لا يرى كلمة المرور.", "You sign in on GitHub's own page. The app never sees your password."), color = muted, fontSize = 13.sp)
-            if (vm.builtInClientId.isEmpty()) Field("OAuth Client ID", vm.clientId, { vm.clientId = it })
-            Button(onClick = vm::startLogin, modifier = Modifier.fillMaxWidth()) { Text(vm.t("تسجيل الدخول عبر GitHub", "Sign in with GitHub")) }
-            TextButton(onClick = vm::retrySignIn) { Text(vm.t("إعادة محاولة الجلسة المحفوظة", "Retry saved session")) }
         }
+    }
+}
+
+@Composable
+private fun TokenOption(vm: MainViewModel) {
+    val context = LocalContext.current
+    // Deliberately not rememberSaveable: the token must not end up in saved instance state.
+    var token by remember { mutableStateOf("") }
+    fun create(url: String) { if (!openInChrome(context, url)) vm.error = url }
+    Section(vm.t("٢. التوكن", "2. Token")) {
+        OutlinedTextField(
+            token, { token = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text(vm.t("الصق التوكن هنا", "Paste your token")) },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        )
+        Button(onClick = { vm.signInWithToken(token) }, enabled = !vm.signingIn, modifier = Modifier.fillMaxWidth()) {
+            Text(vm.t("دخول بالتوكن", "Connect with token"))
+        }
+        Text(vm.t("ليس لديك توكن؟ أنشئه ثم انسخه والصقه أعلاه.", "No token yet? Create one, copy it, and paste it above."), color = muted, fontSize = 13.sp)
+        OutlinedButton(onClick = { create("https://github.com/settings/tokens/new?scopes=repo,workflow&description=Git%20Pusher") }, modifier = Modifier.fillMaxWidth()) {
+            Text(vm.t("بناء توكن كلاسيك", "Create classic token"))
+        }
+        OutlinedButton(onClick = { create("https://github.com/settings/personal-access-tokens/new") }, modifier = Modifier.fillMaxWidth()) {
+            Text(vm.t("بناء توكن Fine-grained", "Create fine-grained token"))
+        }
+        Text(vm.t("للتوكن Fine-grained: فعّل Contents و Workflows بصلاحية Read and write.", "Fine-grained: grant Contents and Workflows read and write."), color = muted, fontSize = 12.sp)
     }
 }
 
