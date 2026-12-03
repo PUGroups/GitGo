@@ -20,6 +20,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val transport = OkTransport()
     private val store = TokenStore(app)
@@ -30,6 +32,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     fun t(ar: String, en: String) = if (arabic) ar else en
     fun toggleLanguage() { arabic = !arabic; prefs.edit().putBoolean("arabic", arabic).apply() }
+
+    var theme by mutableStateOf(ThemeMode.values().firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM)
+        private set
+    fun changeTheme(value: ThemeMode) { theme = value; prefs.edit().putString("theme", value.name).apply() }
+    var loadingRepos by mutableStateOf(false)
+        private set
 
     // account
     val builtInClientId: String = BuildConfig.OAUTH_CLIENT_ID
@@ -130,6 +138,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadRepos() {
         val value = token ?: return
+        loadingRepos = true
         viewModelScope.launch {
             try {
                 val names = io {
@@ -142,8 +151,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     all
                 }
-                repos.clear(); repos.addAll(names)
+                if (token == value) { repos.clear(); repos.addAll(names) }
             } catch (e: Exception) { error = e.message }
+            finally { loadingRepos = false }
         }
     }
 
@@ -189,7 +199,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun pickRepo(name: String) {
         editRepo(name)
         val value = token ?: return
-        if (branchTouched) return
+        branchTouched = false // a newly picked repository starts on its default branch
         viewModelScope.launch {
             try { branch = io { GitHubApi(transport, value).get("/repos/$name")["default_branch"].asString } } catch (e: Exception) { error = e.message }
         }

@@ -25,13 +25,25 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret KEYSTORE_BASE64 is missing. See README (signing key)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+
+      - name: Build signed APK
+        run: gradle :app:assembleRelease --stacktrace
         env:
           OAUTH_CLIENT_ID: Ov23limtymoXtfh0T5ye
+          KEYSTORE_FILE: ${{ runner.temp }}/release.p12
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk GitPusher.apk
+        run: cp app/build/outputs/apk/release/app-release.apk GitPusher.apk
 
       - uses: actions/upload-artifact@v4
         with:

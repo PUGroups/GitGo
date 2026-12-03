@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -31,17 +35,24 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gitpusher.app.core.Mode
 
-private val accent = Color(0xFFD97757)
-private val muted = Color(0xFFA6A398)
-private val colors = darkColorScheme(
-    primary = accent, onPrimary = Color(0xFF1A0F0A), background = Color(0xFF0B0B0B), onBackground = Color(0xFFECE9DF),
-    surface = Color(0xFF151515), onSurface = Color(0xFFECE9DF), onSurfaceVariant = muted, error = Color(0xFFEF7B73),
+private val darkColors = darkColorScheme(
+    primary = Color(0xFFD97757), onPrimary = Color(0xFF1A0F0A), background = Color(0xFF0B0B0B), onBackground = Color(0xFFECE9DF),
+    surface = Color(0xFF151515), onSurface = Color(0xFFECE9DF), surfaceVariant = Color(0xFF212121), onSurfaceVariant = Color(0xFFA6A398),
+    secondaryContainer = Color(0xFF4A2D22), onSecondaryContainer = Color(0xFFFFDBCF), error = Color(0xFFEF7B73), outline = Color(0xFF6D6A62),
 )
+private val lightColors = lightColorScheme(
+    primary = Color(0xFFAD4A29), onPrimary = Color.White, background = Color(0xFFF6F3EE), onBackground = Color(0xFF1C1A17),
+    surface = Color.White, onSurface = Color(0xFF1C1A17), surfaceVariant = Color(0xFFEDE9E1), onSurfaceVariant = Color(0xFF5E5A52),
+    secondaryContainer = Color(0xFFFFDBCF), onSecondaryContainer = Color(0xFF3A0B00), error = Color(0xFFB3261E), outline = Color(0xFF8A857B),
+)
+private val muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -49,7 +60,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = colors) {
+            val dark = when (vm.theme) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            val scheme = if (dark) darkColors else lightColors
+            SideEffect {
+                // Keep the system bars readable in both themes.
+                window.statusBarColor = scheme.background.toArgb()
+                window.navigationBarColor = scheme.background.toArgb()
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            MaterialTheme(colorScheme = scheme) {
                 CompositionLocalProvider(LocalLayoutDirection provides if (vm.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen(vm) }
                 }
@@ -69,6 +95,7 @@ private fun Screen(vm: MainViewModel) {
             Text("Git Pusher", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = vm::toggleLanguage) { Text(if (vm.arabic) "EN" else "AR") }
         }
+        ThemePicker(vm)
         Account(vm)
         if (vm.login != null) {
             Repository(vm)
@@ -103,7 +130,7 @@ private fun Screen(vm: MainViewModel) {
 
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF151515))) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             content()
@@ -147,7 +174,7 @@ private fun Account(vm: MainViewModel) {
     val login = vm.login
     if (login != null) {
         Section(vm.t("الحساب", "Account")) {
-            Text("✓ @$login", color = Color(0xFF8FD19A))
+            Text("✓ @$login", color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF8FD19A) else Color(0xFF1F7A3D))
             TextButton(onClick = vm::logout, enabled = !vm.busy) { Text(vm.t("تسجيل الخروج", "Log out")) }
         }
     } else {
@@ -215,22 +242,68 @@ private fun TokenOption(vm: MainViewModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThemePicker(vm: MainViewModel) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            ThemeMode.SYSTEM to vm.t("النظام", "System"),
+            ThemeMode.LIGHT to vm.t("☀️ عادي", "☀️ Light"),
+            ThemeMode.DARK to vm.t("🌙 داكن", "🌙 Dark"),
+        ).forEach { (mode, label) ->
+            FilterChip(
+                selected = vm.theme == mode, onClick = { vm.changeTheme(mode) },
+                label = { Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }, modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** A large, obvious button that opens and closes a section. */
+@Composable
+private fun Expander(title: String, hint: String, open: Boolean, onClick: () -> Unit) {
+    FilledTonalButton(onClick, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(14.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(hint, fontSize = 12.sp)
+        }
+        Text(if (open) "▲" else "▼")
+    }
+}
+
 @Composable
 private fun Repository(vm: MainViewModel) {
     var advanced by remember { mutableStateOf(false) }
-    var focusList by remember { mutableStateOf(false) }
+    var showRepos by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
     Section(vm.t("المستودع", "Repository")) {
-        Field("owner/name", vm.repo, { vm.editRepo(it); focusList = true })
-        TextButton(onClick = { focusList = !focusList; if (vm.repos.isEmpty()) vm.loadRepos() }) { Text(vm.t("مستودعاتي", "My repositories")) }
-        if (focusList) vm.repos.filter { vm.repo.isBlank() || it.contains(vm.repo.trim(), ignoreCase = true) || it == vm.repo }.take(12).forEach { name ->
-            Text(name, Modifier.fillMaxWidth().clickable { vm.pickRepo(name); focusList = false }.padding(8.dp))
+        Field("owner/name", vm.repo, vm::editRepo)
+        Expander(
+            vm.t("📁 مستودعاتي", "📁 My repositories"),
+            if (vm.loadingRepos) vm.t("جارٍ التحميل…", "Loading…") else vm.t("اختر من قائمتك (${vm.repos.size})", "Pick from your list (${vm.repos.size})"),
+            showRepos,
+        ) { showRepos = !showRepos; if (showRepos && vm.repos.isEmpty()) vm.loadRepos() }
+        if (showRepos) {
+            Field(vm.t("🔍 بحث", "🔍 Search"), search, { search = it })
+            val found = vm.repos.filter { it.contains(search.trim(), ignoreCase = true) }
+            if (vm.loadingRepos) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (found.isEmpty()) Text(vm.t("لا توجد نتائج", "No results"), color = muted)
+            found.take(30).forEach { name ->
+                OutlinedButton(
+                    onClick = { vm.pickRepo(name); showRepos = false; search = "" },
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                ) { Text(if (name == vm.repo) "✓ $name" else name, Modifier.fillMaxWidth()) }
+            }
+            if (found.size > 30) Text(vm.t("استخدم البحث لرؤية الباقي", "Search to see the rest"), color = muted, fontSize = 12.sp)
+            TextButton(onClick = vm::loadRepos, enabled = !vm.loadingRepos) { Text(vm.t("↻ تحديث القائمة", "↻ Refresh list")) }
         }
         Toggle(vm.t("إنشاء مستودع جديد", "Create a new repository"), null, vm.newRepo) { vm.newRepo = it; vm.plan = null }
         if (vm.newRepo) Toggle(vm.t("مستودع خاص", "Private repository"), null, vm.privateRepo) { vm.privateRepo = it }
         Field(vm.t("الفرع", "Branch"), vm.branch, vm::editBranch)
         Field(vm.t("رسالة الـ commit", "Commit message"), vm.message, { vm.message = it })
-        TextButton(onClick = { advanced = !advanced }) { Text(vm.t("خيارات متقدمة", "Advanced")) }
+        Expander(vm.t("⚙️ خيارات متقدمة", "⚙️ Advanced options"), vm.t("اسم وبريد صاحب الـ commit", "Commit author name and email"), advanced) { advanced = !advanced }
         if (advanced) {
+            Text(vm.t("اتركهما فارغين لاستخدام حسابك على GitHub.", "Leave empty to use your GitHub account."), color = muted, fontSize = 12.sp)
             Field(vm.t("اسم صاحب الـ commit (اختياري)", "Author name (optional)"), vm.authorName, { vm.authorName = it })
             Field(vm.t("البريد (اختياري)", "Author email (optional)"), vm.authorEmail, { vm.authorEmail = it })
         }
@@ -256,7 +329,7 @@ private fun ZipFile(vm: MainViewModel) {
 @Composable
 private fun Code(lines: List<String>) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 160.dp).background(Color(0xFF0B0B0B), RoundedCornerShape(12.dp)).verticalScroll(rememberScrollState()).padding(10.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 160.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).verticalScroll(rememberScrollState()).padding(10.dp)) {
             Text(lines.joinToString("\n"), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = muted)
         }
     }

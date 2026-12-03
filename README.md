@@ -46,6 +46,8 @@ Push a zipped project to GitHub from your Android phone: smart updates, change p
 ارفع المشروع إلى الفرع `main`، ثم من تبويب Actions نزّل `GitPusher-apk`.
 دفع وسم مثل `v1.0.0` يرفق الـ APK بالإصدار.
 
-ملاحظات:
-- رفع ملف `.github/workflows` يحتاج توكن بصلاحية `workflow` (أو Workflows: Read and write).
-- الـ APK نسخة debug بمفتاح يتغير مع كل بناء؛ احذف النسخة القديمة قبل التثبيت.
+## 4. مفتاح التوقيع (مرة واحدة)
+يلزم سرّان في المستودع: `KEYSTORE_BASE64` (ملف PKCS12 بالاسم المستعار `gitpusher`) و`KEYSTORE_PASSWORD`.
+احتفظ بنسخة من المفتاح وكلمة مروره: بضياعه لا يمكن تحديث التطبيق المثبت. لا ترفعه إلى المستودع.
+
+ملاحظة: رفع ملف `.github/workflows` يحتاج توكن بصلاحية `workflow`.
