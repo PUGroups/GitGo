@@ -50,6 +50,8 @@ fun addedPath(folder: String, name: String): String? {
 object Zip {
     private val junk = Regex("(^|/)(\\.git|node_modules|__MACOSX)(/|$)|(^|/)(\\.DS_Store|Thumbs\\.db)$")
 
+    fun isJunk(path: String) = junk.containsMatchIn(path)
+
     fun read(buf: ByteArray): List<ZipEntryData> {
         val bb = le(buf)
         var eocd = -1

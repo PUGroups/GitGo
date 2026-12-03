@@ -2,6 +2,7 @@ package com.gitpusher.app
 
 import android.app.Application
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -16,7 +17,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,6 +37,8 @@ enum class LogKind { INFO, SUCCESS, ERROR }
 class LogLine(val time: String, val text: String, val kind: LogKind)
 
 private const val MAX_ADDED_BYTES = 40 * 1024 * 1024
+private const val MAX_ADDED_TOTAL = 150 * 1024 * 1024
+private const val MAX_ADDED_FILES = 2000
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val transport = OkTransport()
@@ -262,35 +267,125 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun addFiles(uris: List<Uri>) {
+    var reading by mutableStateOf(false)
+        private set
+
+    private fun displayName(uri: Uri): String? = getApplication<Application>().contentResolver
+        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** Reads at most one byte past the limit, so a huge file is never loaded whole. */
+    private fun readLimited(uri: Uri, name: String): AddedFile {
+        val out = ByteArrayOutputStream()
+        getApplication<Application>().contentResolver.openInputStream(uri)!!.use { input ->
+            val chunk = ByteArray(65536)
+            while (out.size() <= MAX_ADDED_BYTES) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                out.write(chunk, 0, n)
+            }
+        }
+        if (out.size() > MAX_ADDED_BYTES) throw IOException(t("الملف أكبر من 40 ميغابايت: ", "File is larger than 40 MB: ") + name)
+        return AddedFile(name, out.toByteArray())
+    }
+
+    private fun checkLimits(count: Int, bytes: Long) {
+        if (count > MAX_ADDED_FILES || bytes > MAX_ADDED_TOTAL) throw IOException(
+            t("الإضافة كبيرة جدًا (الحد 2000 ملف أو 150 ميغابايت)، استخدم ملف zip", "Too much to add (limit 2000 files or 150 MB), use a zip file")
+        )
+    }
+
+    /** All or nothing: a folder is never added half read. */
+    private fun addAll(load: () -> List<AddedFile>) {
+        if (reading || busy) return
+        reading = true
         viewModelScope.launch {
-            val resolver = getApplication<Application>().contentResolver
-            for (uri in uris) {
-                try {
-                    val file = io {
-                        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
-                        // Read at most one byte past the limit, so a huge file is never loaded whole.
-                        val out = ByteArrayOutputStream()
-                        resolver.openInputStream(uri)!!.use { input ->
-                            val chunk = ByteArray(65536)
-                            while (out.size() <= MAX_ADDED_BYTES) {
-                                val n = input.read(chunk)
-                                if (n < 0) break
-                                out.write(chunk, 0, n)
-                            }
-                        }
-                        AddedFile(name, out.toByteArray())
-                    }
-                    if (file.data.size > MAX_ADDED_BYTES) { error = t("الملف أكبر من 40 ميغابايت: ", "File is larger than 40 MB: ") + file.name; continue }
-                    added.removeAll { it.name == file.name }
-                    added.add(file)
-                    plan = null
-                } catch (e: Exception) { error = e.message
-                } catch (e: OutOfMemoryError) { error = t("نفدت ذاكرة الجهاز", "Out of memory") }
+            try {
+                val files = io(load)
+                val names = files.mapTo(HashSet()) { it.name }
+                val kept = added.filter { it.name !in names }
+                checkLimits(kept.size + files.size, (kept + files).sumOf { it.data.size.toLong() })
+                added.clear(); added.addAll(kept + files)
+                plan = null
+                if (files.isEmpty()) error = t("لا توجد ملفات لإضافتها", "No files to add")
+            } catch (e: Exception) { error = e.message
+            } catch (e: OutOfMemoryError) { error = t("نفدت ذاكرة الجهاز", "Out of memory")
+            } finally { reading = false }
+        }
+    }
+
+    fun addFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        addAll {
+            var total = 0L
+            uris.mapIndexed { index, uri ->
+                readLimited(uri, displayName(uri) ?: "file").also { total += it.data.size; checkLimits(index + 1, total) }
             }
         }
     }
 
+    /** Adds a whole folder, keeping its name and subfolders. */
+    fun addFolder(tree: Uri) {
+        val skip = skipJunk
+        addAll {
+            val resolver = getApplication<Application>().contentResolver
+            val rootId = DocumentsContract.getTreeDocumentId(tree)
+            val rootName = displayName(DocumentsContract.buildDocumentUriUsingTree(tree, rootId)) ?: "folder"
+            val out = ArrayList<AddedFile>()
+            var total = 0L
+            fun walk(id: String, path: String, depth: Int) {
+                if (depth > 32) throw IOException(t("المجلدات متداخلة جدًا", "Folders are nested too deeply"))
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+                val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val cursor = resolver.query(children, columns, null, null, null) ?: throw IOException(t("تعذرت قراءة المجلد: ", "Cannot read folder: ") + path)
+                cursor.use {
+                    while (it.moveToNext()) {
+                        val childId = it.getString(0)
+                        val name = it.getString(1) ?: continue
+                        val childPath = "$path/$name"
+                        // .git is never uploaded; other junk follows the user's setting.
+                        if (name.equals(".git", ignoreCase = true) || (skip && Zip.isJunk(childPath))) continue
+                        if (it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) walk(childId, childPath, depth + 1)
+                        else {
+                            val file = readLimited(DocumentsContract.buildDocumentUriUsingTree(tree, childId), childPath)
+                            out.add(file); total += file.data.size
+                            checkLimits(out.size, total)
+                        }
+                    }
+                }
+            }
+            walk(rootId, rootName, 0)
+            out
+        }
+    }
+
+    /** Same as [addFolder], reading through the storage permission. */
+    fun addDirectory(root: File) {
+        val skip = skipJunk
+        addAll {
+            val out = ArrayList<AddedFile>()
+            var total = 0L
+            fun walk(dir: File, path: String, depth: Int) {
+                if (depth > 32) throw IOException(t("المجلدات متداخلة جدًا", "Folders are nested too deeply"))
+                val children = dir.listFiles() ?: throw IOException(t("تعذرت قراءة المجلد: ", "Cannot read folder: ") + path)
+                for (child in children.sortedBy { it.name }) {
+                    val childPath = "$path/${child.name}"
+                    // Links are not followed: they can lead outside the chosen folder.
+                    if (Files.isSymbolicLink(child.toPath())) continue
+                    if (child.name.equals(".git", ignoreCase = true) || (skip && Zip.isJunk(childPath))) continue
+                    if (child.isDirectory) walk(child, childPath, depth + 1)
+                    else {
+                        val file = readLimited(Uri.fromFile(child), childPath)
+                        out.add(file); total += file.data.size
+                        checkLimits(out.size, total)
+                    }
+                }
+            }
+            walk(root, root.name, 0)
+            out
+        }
+    }
+
+    fun removeAddedFolder(name: String) { added.removeAll { it.name.startsWith("$name/") }; plan = null }
     fun removeAdded(file: AddedFile) { added.remove(file); plan = null }
     fun clearZip() { entries = emptyList(); zipName = null; refreshFiles() }
 
@@ -384,7 +479,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun execute(block: suspend (PushRequest, List<ProjectFile>, Pusher) -> Unit) {
         val value = token ?: return
-        if (busy) return
+        if (busy || reading) return
         if (!hasFiles && !sendTag) { error = t("أضف ملفات أو فعّل إرسال التاغ", "Add files or turn on the tag"); return }
         // Without a zip, a force push would wipe the repository and keep only the added files.
         if (hasFiles && !hasZip && mode == Mode.FORCE) { error = t("الرفع الإجباري يتطلب ملف zip", "Force push needs a zip file"); return }

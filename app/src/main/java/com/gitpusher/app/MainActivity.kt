@@ -113,7 +113,7 @@ private fun Screen(vm: MainViewModel) {
             if (vm.hasFiles) Method(vm)
             TagCard(vm)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val ready = !vm.busy && (vm.hasFiles || vm.sendTag)
+                val ready = !vm.busy && !vm.reading && (vm.hasFiles || vm.sendTag)
                 OutlinedButton(
                     onClick = vm::preview, enabled = ready && vm.hasFiles && vm.mode != Mode.FORCE,
                     modifier = Modifier.weight(1f).height(52.dp),
@@ -426,26 +426,48 @@ private fun TagCard(vm: MainViewModel) {
 
 @Composable
 private fun ExtraFiles(vm: MainViewModel) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addFiles(it) }
-    Section(vm.t("إضافة ملفات", "Add files"), R.drawable.gh_file_added) {
-        Text(vm.t("ملفات منفردة، وحدها أو مع ملف zip.", "Single files, on their own or with the zip."), color = muted, fontSize = 13.sp)
-        OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
-            IconLabel(R.drawable.gh_file_added, vm.t("اختر ملفات", "Choose files"))
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addFiles(it) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::addFolder) }
+    val enabled = !vm.busy && !vm.reading
+    val storage = rememberStorageAccess()
+    var browsing by remember { mutableStateOf(false) }
+    if (browsing) FolderBrowser(vm, onDismiss = { browsing = false }) { browsing = false; vm.addDirectory(it) }
+    Section(vm.t("إضافة ملفات ومجلدات", "Add files and folders"), R.drawable.gh_file_added) {
+        Text(vm.t("وحدها أو مع ملف zip.", "On their own or with the zip."), color = muted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                IconLabel(R.drawable.gh_file_added, vm.t("ملفات", "Files"))
+            }
+            OutlinedButton(onClick = { if (storage.granted) browsing = true else folderPicker.launch(null) }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                IconLabel(R.drawable.gh_folder, vm.t("مجلد", "Folder"))
+            }
         }
+        StorageStatus(vm, storage)
+        if (vm.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (vm.added.isNotEmpty()) {
-            Field(vm.t("المجلد في المستودع (اختياري)", "Folder in repository (optional)"), vm.addedFolder, vm::editFolder)
-            vm.added.forEach { file ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Glyph(R.drawable.gh_file, tint = accent)
-                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                        Text(file.name)
-                        Text(sizeText(file.data.size), color = muted, fontSize = 12.sp)
-                    }
-                    IconButton(onClick = { vm.removeAdded(file) }, enabled = !vm.busy) {
-                        Icon(painterResource(R.drawable.gh_x), vm.t("إزالة", "Remove"), Modifier.size(16.dp))
-                    }
+            Field(vm.t("المجلد الوجهة في المستودع (اختياري)", "Destination folder in repository (optional)"), vm.addedFolder, vm::editFolder)
+            // One row per added folder, then one per single file.
+            val (inFolders, single) = vm.added.partition { '/' in it.name }
+            inFolders.groupBy { it.name.substringBefore('/') }.forEach { (folder, files) ->
+                AddedRow(vm, R.drawable.gh_folder, folder, "${files.size} ${vm.t("ملف", "files")} · ${sizeText(files.sumOf { it.data.size })}", enabled) {
+                    vm.removeAddedFolder(folder)
                 }
             }
+            single.forEach { file -> AddedRow(vm, R.drawable.gh_file, file.name, sizeText(file.data.size), enabled) { vm.removeAdded(file) } }
+        }
+    }
+}
+
+@Composable
+private fun AddedRow(vm: MainViewModel, @DrawableRes icon: Int, name: String, detail: String, enabled: Boolean, onRemove: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Glyph(icon, tint = accent)
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(name)
+            Text(detail, color = muted, fontSize = 12.sp)
+        }
+        IconButton(onClick = onRemove, enabled = enabled) {
+            Icon(painterResource(R.drawable.gh_x), vm.t("إزالة", "Remove"), Modifier.size(16.dp))
         }
     }
 }
