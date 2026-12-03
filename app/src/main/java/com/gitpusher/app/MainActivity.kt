@@ -166,6 +166,7 @@ private fun Screen(vm: MainViewModel) {
             }
         }
     }
+    ConflictHost(vm)
     if (confirmForce) AppDialog(
         icon = R.drawable.gh_alert, tone = Color(0xFFF5A524),
         title = vm.t("رفع إجباري", "Force push"),
@@ -378,7 +379,7 @@ private fun TokenOption(vm: MainViewModel) {
             Text(vm.t("دخول بالتوكن", "Connect with token"))
         }
         Text(vm.t("ليس لديك توكن؟ أنشئه ثم انسخه والصقه أعلاه.", "No token yet? Create one, copy it, and paste it above."), color = muted, fontSize = 13.sp)
-        OutlinedButton(onClick = { create("https://github.com/settings/tokens/new?scopes=repo,workflow&description=GitGoUp") }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { create("https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo&description=GitGoUp") }, modifier = Modifier.fillMaxWidth()) {
             Text(vm.t("بناء توكن كلاسيك", "Create classic token"))
         }
         OutlinedButton(onClick = { create("https://github.com/settings/personal-access-tokens/new") }, modifier = Modifier.fillMaxWidth()) {
@@ -433,6 +434,7 @@ private fun Repository(vm: MainViewModel) {
         }
         if (browsingRepo) RepoBrowser(vm) { browsingRepo = false }
         if (!vm.newRepo && vm.repo.isNotBlank()) ManageButtons(vm)
+        if (!vm.newRepo) vm.repoInfo?.let { DeleteRepoButton(vm, it.fullName) }
         Expander(
             R.drawable.gh_repo,
             vm.t("مستودعاتي", "My repositories"),

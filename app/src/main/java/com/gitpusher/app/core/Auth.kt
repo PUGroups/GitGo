@@ -23,7 +23,7 @@ class DeviceAuth(private val transport: Transport, private val clientId: String)
 
     fun start(): DeviceCode {
         // "workflow" is required to push files under .github/workflows.
-        val j = form("https://github.com/login/device/code", mapOf("client_id" to clientId, "scope" to "repo workflow"))
+        val j = form("https://github.com/login/device/code", mapOf("client_id" to clientId, "scope" to "repo workflow delete_repo"))
         if (!j.has("device_code")) throw ApiException(0, j.get("error")?.asString ?: "Invalid client ID")
         return DeviceCode(j["device_code"].asString, j["user_code"].asString, j["verification_uri"].asString, j["expires_in"].asInt, j["interval"]?.asInt ?: 5)
     }

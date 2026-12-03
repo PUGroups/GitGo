@@ -151,7 +151,8 @@ fun ActionsScreen(vm: MainViewModel) {
         val address = vm.link(path, accept) ?: return
         val started = Downloads.start(context, name, vm.downloadDir, address)
         val message = if (started) vm.t("بدأ التنزيل", "Download started") else vm.t("انتظر انتهاء التنزيل الحالي", "Wait for the current download")
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        // While the duplicate-name question is open nothing has started yet.
+        if (Downloads.pending == null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
     fun act(block: suspend () -> Unit) {

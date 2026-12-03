@@ -37,6 +37,12 @@ class RepoInfo(
 
 class AddedFile(val name: String, val data: ByteArray)
 
+/** An unfinished add: [merged] is the list to commit, [queue] the files whose names are already used. */
+class AddConflict(val merged: LinkedHashMap<String, AddedFile>, val queue: List<AddedFile>) {
+    // Names of waiting files count as used too, so a rename cannot collide with a later one.
+    fun isTaken(name: String) = name in merged || queue.any { it.name == name }
+}
+
 class RepoEntry(val name: String, val path: String, val isFolder: Boolean, val size: Long)
 
 enum class LogKind { INFO, SUCCESS, ERROR }
@@ -300,23 +306,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    var conflict by mutableStateOf<AddConflict?>(null)
+        private set
+
     /** All or nothing: a folder is never added half read. */
     private fun addAll(load: () -> List<AddedFile>) {
-        if (reading || busy) return
+        if (reading || busy || conflict != null) return
         reading = true
         viewModelScope.launch {
             try {
                 val files = io(load)
-                val names = files.mapTo(HashSet()) { it.name }
-                val kept = added.filter { it.name !in names }
-                checkLimits(kept.size + files.size, (kept + files).sumOf { it.data.size.toLong() })
-                added.clear(); added.addAll(kept + files)
-                plan = null
+                val merged = LinkedHashMap<String, AddedFile>()
+                added.forEach { merged[it.name] = it }
+                val queue = ArrayList<AddedFile>()
+                for (file in files) if (file.name in merged) queue.add(file) else merged[file.name] = file
                 if (files.isEmpty()) error = t("لا توجد ملفات لإضافتها", "No files to add")
+                else if (queue.isEmpty()) commit(merged)
+                else conflict = AddConflict(merged, queue)
             } catch (e: Exception) { error = e.message
             } catch (e: OutOfMemoryError) { error = t("نفدت ذاكرة الجهاز", "Out of memory")
             } finally { reading = false }
         }
+    }
+
+    private fun commit(merged: LinkedHashMap<String, AddedFile>) {
+        try {
+            checkLimits(merged.size, merged.values.sumOf { it.data.size.toLong() })
+            added.clear(); added.addAll(merged.values)
+            plan = null
+        } catch (e: IOException) { error = e.message }
+    }
+
+    /** Handles the first waiting file, or all of them, then asks again or commits. */
+    private fun answer(all: Boolean, handle: (AddConflict, AddedFile) -> Unit) {
+        val current = conflict ?: return
+        var rest = current.queue
+        do {
+            handle(AddConflict(current.merged, rest), rest.first())
+            rest = rest.drop(1)
+        } while (all && rest.isNotEmpty())
+        if (rest.isEmpty()) { conflict = null; commit(current.merged) }
+        else conflict = AddConflict(current.merged, rest)
+    }
+
+    fun replaceConflict(all: Boolean) = answer(all) { c, file -> c.merged[file.name] = file }
+    fun skipConflict(all: Boolean) = answer(all) { _, _ -> }
+
+    /** [newName] replaces the last part of the path; null numbers every remaining file. */
+    fun renameConflict(newName: String?) = answer(newName == null) { c, file ->
+        val folder = file.name.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+        val name = folder + (newName ?: freeName(file.name.substringAfterLast('/')) { c.isTaken(folder + it) })
+        c.merged[name] = AddedFile(name, file.data)
     }
 
     /** One directory of the connected repository on the chosen branch: folders first. */
@@ -358,6 +398,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun changeDownloadDir(folder: File) {
         downloadDir = folder.absolutePath
         prefs.edit().putString("download_dir", downloadDir).apply()
+    }
+
+    suspend fun deleteRepository(fullName: String) {
+        val value = token ?: throw IOException(t("سجل الدخول أولًا", "Sign in first"))
+        val response = io { GitHubApi(transport, value).raw("DELETE", "/repos/$fullName") }
+        if (!response.ok) throw ApiException(response.status, response.message)
+        repos.remove(fullName)
+        if (fullName in favorites) toggleFavorite(fullName)
+        infoJob?.cancel()
+        repoInfo = null; plan = null; result = null; repo = ""
+        prefs.edit().remove("repo").apply()
     }
 
     fun reloadRepoInfo() = refreshRepoInfo()

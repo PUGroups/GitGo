@@ -30,6 +30,11 @@ enum class DownloadState { RUNNING, DONE, FAILED, STOPPED }
 
 private const val RESULT_ID = 4101
 private const val CHANNEL = "downloads"
+/** A separate high-importance channel: Android shows it as a banner at the top of the screen. */
+private const val DONE_CHANNEL = "downloads_done"
+
+/** A download waiting for the user to decide about an existing file. */
+class PendingDownload(val context: Context, val name: String, val folder: String, val address: suspend () -> String)
 
 /**
  * The one current download. It lives with the app process, not with a screen, and is mirrored in a
@@ -50,6 +55,8 @@ object Downloads {
         private set
     /** True until the "download complete" message is dismissed. */
     var announce by mutableStateOf(false)
+    var pending by mutableStateOf<PendingDownload?>(null)
+        private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
@@ -59,9 +66,27 @@ object Downloads {
 
     /** [address] must not depend on what is on screen: retry calls it again, because signed links expire. */
     fun start(context: Context, fileName: String, folder: String, address: suspend () -> String): Boolean {
-        if (name != null && state == DownloadState.RUNNING) return false
-        val app = context.applicationContext
-        retryAction = { start(app, fileName, folder, address) }
+        if (running) return false
+        val clean = clean(fileName)
+        if (File(folder, clean).exists()) pending = PendingDownload(context.applicationContext, clean, folder, address)
+        else run(context.applicationContext, clean, folder, false, address)
+        return true
+    }
+
+    fun resolve(fileName: String, replace: Boolean) {
+        val p = pending ?: return
+        pending = null
+        run(p.context, clean(fileName), p.folder, replace, p.address)
+    }
+
+    fun cancelPending() { pending = null }
+
+    private fun clean(fileName: String) = fileName.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trimStart('.').ifEmpty { "download" }
+
+    private fun run(app: Context, fileName: String, folder: String, replace: Boolean, address: suspend () -> String) {
+        if (running) return
+        // A retry keeps the user's choice and does not ask again.
+        retryAction = { run(app, fileName, folder, replace, address) }
         name = fileName; state = DownloadState.RUNNING; percent = -1; file = null; error = null; announce = false
         app.getSystemService(NotificationManager::class.java).cancel(RESULT_ID)
         DownloadService.start(app)
@@ -70,7 +95,7 @@ object Downloads {
             val self = coroutineContext[Job]
             try {
                 val url = address()
-                val saved = withContext(Dispatchers.IO) { save(app, url, File(folder), fileName, self!!) }
+                val saved = withContext(Dispatchers.IO) { save(url, File(folder), fileName, replace, self!!) }
                 file = saved; state = DownloadState.DONE; announce = true
             } catch (e: CancellationException) {
                 throw e
@@ -81,7 +106,6 @@ object Downloads {
             }
             notify(app)
         }
-        return true
     }
 
     fun stop(context: Context) {
@@ -94,9 +118,8 @@ object Downloads {
 
     fun retry() { if (state == DownloadState.FAILED || state == DownloadState.STOPPED) retryAction?.invoke() }
 
-    private fun save(app: Context, url: String, folder: File, fileName: String, owner: Job): File {
+    private fun save(url: String, folder: File, clean: String, replace: Boolean, owner: Job): File {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot open the download folder")
-        val clean = fileName.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trimStart('.').ifEmpty { "download" }
         val part = File.createTempFile("download", ".part", folder)
         try {
             val request = client.newCall(Request.Builder().url(url).build())
@@ -127,13 +150,9 @@ object Downloads {
                 }
             }
             owner.ensureActive()
-            // Never overwrite an existing file.
+            // The old file is overwritten only when asked, and only after the new one arrived complete.
             var target = File(folder, clean)
-            var n = 1
-            while (target.exists()) {
-                val ext = if ('.' in clean) "." + clean.substringAfterLast('.') else ""
-                target = File(folder, "${clean.removeSuffix(ext)} (${n++})$ext")
-            }
+            if (!replace && target.exists()) target = File(folder, freeName(clean) { File(folder, it).exists() })
             if (!part.renameTo(target)) throw IOException("Cannot save the file")
             return target
         } finally {
@@ -179,8 +198,14 @@ object Downloads {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val running = state == DownloadState.RUNNING
-        val builder = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.gh_download).setContentTitle(name)
-            .setOnlyAlertOnce(true).setOngoing(running).setAutoCancel(!running)
+        val done = state == DownloadState.DONE
+        if (done) manager.createNotificationChannel(
+            NotificationChannel(DONE_CHANNEL, t("اكتمال التنزيل", "Download complete"), NotificationManager.IMPORTANCE_HIGH)
+        )
+        val builder = NotificationCompat.Builder(app, if (done) DONE_CHANNEL else CHANNEL).setSmallIcon(R.drawable.gh_download).setContentTitle(name)
+            .setOnlyAlertOnce(!done).setOngoing(running).setAutoCancel(!running)
+        // Android 8+ takes this from the channel; the priority is set to match it.
+        if (done) builder.setPriority(NotificationCompat.PRIORITY_HIGH)
         builder.setContentIntent(PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         when (state) {
             DownloadState.RUNNING -> builder.setContentText(if (percent >= 0) "$percent%" else t("جارٍ التنزيل…", "Downloading…"))
