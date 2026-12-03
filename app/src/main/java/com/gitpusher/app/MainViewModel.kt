@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -427,7 +428,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // The token goes to api.github.com only; the redirect is read, not followed.
                 val request = Request.Builder().url(url)
                     .header("Authorization", "Bearer $value").header("Accept", accept).header("User-Agent", "GitGoUp").build()
-                OkHttpClient.Builder().followRedirects(false).build().newCall(request).execute().use { res ->
+                OkHttpClient.Builder().followRedirects(false)
+                    .connectTimeout(30, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build().newCall(request).execute().use { res ->
                     res.header("Location") ?: throw IOException(if (res.code == 410) expired else "HTTP ${res.code}")
                 }
             }

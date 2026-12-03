@@ -433,6 +433,7 @@ private fun Repository(vm: MainViewModel) {
             IconLabel(R.drawable.gh_folder, vm.t("تصفح ملفات المستودع", "Browse repository files"))
         }
         if (browsingRepo) RepoBrowser(vm) { browsingRepo = false }
+        if (!vm.newRepo && vm.repo.isNotBlank()) RepoZipButton(vm)
         if (!vm.newRepo && vm.repo.isNotBlank()) ManageButtons(vm)
         if (!vm.newRepo) vm.repoInfo?.let { DeleteRepoButton(vm, it.fullName) }
         Expander(

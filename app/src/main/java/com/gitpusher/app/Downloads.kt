@@ -19,9 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
-import okhttp3.Call
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import com.gitpusher.app.core.Fetch
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -60,42 +58,57 @@ object Downloads {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
-    private var call: Call? = null
+    private var fetch: Fetch? = null
     private var retryAction: (() -> Unit)? = null
-    private val client = OkHttpClient()
+    /** For handing the current file to the browser. */
+    var directLink: (suspend () -> String)? = null
+        private set
+    /** For example "350 KB/s · 4.0 / 18.0 MB". */
+    var detail by mutableStateOf("")
+        private set
 
     /** [address] must not depend on what is on screen: retry calls it again, because signed links expire. */
     fun start(context: Context, fileName: String, folder: String, address: suspend () -> String): Boolean {
         if (running) return false
         val clean = clean(fileName)
         if (File(folder, clean).exists()) pending = PendingDownload(context.applicationContext, clean, folder, address)
-        else run(context.applicationContext, clean, folder, false, address)
+        else begin(context.applicationContext, clean, folder, false, address)
         return true
     }
 
     fun resolve(fileName: String, replace: Boolean) {
         val p = pending ?: return
         pending = null
-        run(p.context, clean(fileName), p.folder, replace, p.address)
+        begin(p.context, clean(fileName), p.folder, replace, p.address)
     }
 
     fun cancelPending() { pending = null }
 
     private fun clean(fileName: String) = fileName.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trimStart('.').ifEmpty { "download" }
 
-    private fun run(app: Context, fileName: String, folder: String, replace: Boolean, address: suspend () -> String) {
+    /** A new download: the unfinished part of the previous one is not needed any more. */
+    private fun begin(app: Context, fileName: String, folder: String, replace: Boolean, address: suspend () -> String) {
         if (running) return
-        // A retry keeps the user's choice and does not ask again.
-        retryAction = { run(app, fileName, folder, replace, address) }
-        name = fileName; state = DownloadState.RUNNING; percent = -1; file = null; error = null; announce = false
+        fetch?.let { old -> old.cancel(); old.part.delete() }
+        run(app, fileName, folder, replace, address, Fetch(File(folder, "download-${System.nanoTime()}.part")))
+    }
+
+    private fun run(app: Context, fileName: String, folder: String, replace: Boolean, address: suspend () -> String, current: Fetch) {
+        if (running) return
+        // A retry keeps the user's choice and continues the same partial file.
+        retryAction = { run(app, fileName, folder, replace, address, current) }
+        fetch = current
+        directLink = address
+        name = fileName; state = DownloadState.RUNNING; percent = -1; detail = ""; file = null; error = null; announce = false
         app.getSystemService(NotificationManager::class.java).cancel(RESULT_ID)
         DownloadService.start(app)
         notify(app)
+        val previous = job
         job = scope.launch {
             val self = coroutineContext[Job]
             try {
-                val url = address()
-                val saved = withContext(Dispatchers.IO) { save(app, url, File(folder), fileName, replace, self!!) }
+                previous?.join() // a stopped attempt must let go of the partial file first
+                val saved = withContext(Dispatchers.IO) { save(app, current, address, File(folder), fileName, replace, self!!) }
                 file = saved; state = DownloadState.DONE; announce = true
             } catch (e: CancellationException) {
                 throw e
@@ -111,54 +124,42 @@ object Downloads {
     fun stop(context: Context) {
         if (state != DownloadState.RUNNING) return
         job?.cancel()
-        call?.cancel() // interrupts a blocked read
+        fetch?.cancel() // interrupts a blocked read
         state = DownloadState.STOPPED
         notify(context.applicationContext)
     }
 
     fun retry() { if (state == DownloadState.FAILED || state == DownloadState.STOPPED) retryAction?.invoke() }
 
-    private fun save(app: Context, url: String, folder: File, clean: String, replace: Boolean, owner: Job): File {
+    private fun save(app: Context, current: Fetch, address: suspend () -> String, folder: File, clean: String, replace: Boolean, owner: Job): File {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot open the download folder")
-        val part = File.createTempFile("download", ".part", folder)
-        try {
-            val request = client.newCall(Request.Builder().url(url).build())
-            call = request
-            owner.ensureActive()
-            request.execute().use { res ->
-                val body = res.body
-                if (!res.isSuccessful || body == null) throw IOException("HTTP ${res.code}")
-                val total = body.contentLength()
-                var done = 0L
-                var shown = -1
-                part.outputStream().use { out ->
-                    val input = body.byteStream()
-                    val chunk = ByteArray(65536)
-                    while (true) {
-                        owner.ensureActive()
-                        val read = input.read(chunk)
-                        if (read < 0) break
-                        out.write(chunk, 0, read)
-                        done += read
-                        val now = if (total > 0) (done * 100 / total).toInt() else -1
-                        // Every second percent, so Android does not drop notification updates.
-                        if (now >= shown + 2) {
-                            shown = now
-                            scope.launch { if (owner.isActive && state == DownloadState.RUNNING) { percent = now; notify(app) } }
-                        }
-                    }
+        owner.ensureActive()
+        var lastTime = System.currentTimeMillis()
+        var lastDone = -1L
+        current.run({ runBlocking { address() } }) { done, total ->
+            if (!owner.isActive) current.cancel()
+            val time = System.currentTimeMillis()
+            if (lastDone < 0) lastDone = done
+            // Once a second, so Android does not drop notification updates.
+            else if (time - lastTime >= 1000) {
+                val speed = (done - lastDone) * 1000 / (time - lastTime) / 1024
+                lastTime = time; lastDone = done
+                val size = if (total > 0) "${megabytes(done)} / ${megabytes(total)} MB" else "${megabytes(done)} MB"
+                val now = if (total > 0) (done * 100 / total).toInt() else -1
+                scope.launch {
+                    if (owner.isActive && state == DownloadState.RUNNING) { percent = now; detail = "$speed KB/s · $size"; notify(app) }
                 }
             }
-            owner.ensureActive()
-            // The old file is overwritten only when asked, and only after the new one arrived complete.
-            var target = File(folder, clean)
-            if (!replace && target.exists()) target = File(folder, freeName(clean) { File(folder, it).exists() })
-            if (!part.renameTo(target)) throw IOException("Cannot save the file")
-            return target
-        } finally {
-            part.delete()
         }
+        owner.ensureActive()
+        // The old file is overwritten only when asked, and only after the new one arrived complete.
+        var target = File(folder, clean)
+        if (!replace && target.exists()) target = File(folder, freeName(clean) { File(folder, it).exists() })
+        if (!current.part.renameTo(target)) throw IOException("Cannot save the file")
+        return target
     }
+
+    private fun megabytes(bytes: Long) = String.format(Locale.US, "%.1f", bytes / 1048576.0)
 
     private fun viewIntent(context: Context, target: File): Intent {
         val type = if (target.extension.equals("apk", true)) "application/vnd.android.package-archive"
@@ -208,7 +209,7 @@ object Downloads {
         if (done) builder.setPriority(NotificationCompat.PRIORITY_HIGH)
         builder.setContentIntent(PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         when (state) {
-            DownloadState.RUNNING -> builder.setContentText(if (percent >= 0) "$percent%" else t("جارٍ التنزيل…", "Downloading…"))
+            DownloadState.RUNNING -> builder.setContentText((if (percent >= 0) "$percent% " else "") + detail.ifEmpty { t("جارٍ التنزيل…", "Downloading…") })
                 .setProgress(100, percent.coerceAtLeast(0), percent < 0).addAction(0, t("إيقاف", "Stop"), action("stop"))
             DownloadState.DONE -> {
                 builder.setContentText(t("اكتمل التنزيل. اضغط للفتح", "Download complete. Tap to open"))
