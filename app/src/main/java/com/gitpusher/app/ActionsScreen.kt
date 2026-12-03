@@ -1,5 +1,7 @@
 package com.gitpusher.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -215,7 +217,7 @@ fun ActionsScreen(vm: MainViewModel) {
             Text(run.title, fontSize = 13.sp)
             Text(run.branch, color = muted, fontSize = 12.sp)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton(R.drawable.gh_eye, vm.t("السجل", "Log"), MaterialTheme.colorScheme.primary) { logOf = run }
+                ActionButton(R.drawable.gh_eye, if (run.mark == "[FAIL]") vm.t("سجل الفشل", "Failure") else vm.t("السجل", "Log"), MaterialTheme.colorScheme.primary) { logOf = run }
                 ActionButton(R.drawable.gh_zip, vm.t("المخرجات", "Files"), MaterialTheme.colorScheme.secondary) {
                     act {
                         artifacts[run.id] = vm.withRepo { api, base ->
@@ -343,9 +345,22 @@ private fun RowScope.ActionButton(icon: Int, label: String, tone: Color, enabled
     }
 }
 
-/** Jobs, steps and the end of each finished job's log for one run. */
-private suspend fun runLog(vm: MainViewModel, id: Long): List<Line> = vm.withRepo { api, base ->
+private class RunLog(val lines: List<Line>, val errors: String)
+
+/** The lines that explain a failure: compiler and runner errors, and Gradle's summary. */
+private fun failureLines(all: List<String>): List<String> {
+    val keep = sortedSetOf<Int>()
+    all.forEachIndexed { i, line ->
+        if (line.startsWith("e: ") || "##[error]" in line || line.startsWith("error:", true)) keep.add(i)
+        if (line.startsWith("* What went wrong")) keep.addAll(i until minOf(i + 6, all.size))
+    }
+    return keep.take(80).map { all[it] }
+}
+
+/** Jobs, steps and the end of each finished job's log for one run; failures are repeated first. */
+private suspend fun runLog(vm: MainViewModel, id: Long): RunLog = vm.withRepo { api, base ->
     val lines = ArrayList<Line>()
+    val errors = StringBuilder()
     api.get("$base/actions/runs/$id/jobs")["jobs"].asJsonArray.map { it.asJsonObject }.forEach { job ->
         val (mark, color) = state(job)
         lines.add(Line("$mark ${job.text("name")}", color))
@@ -358,6 +373,18 @@ private suspend fun runLog(vm: MainViewModel, id: Long): List<Line> = vm.withRep
             try {
                 val all = api.text("$base/actions/jobs/${job.text("id")}/logs").lines()
                     .map { it.replace(Regex("^\\S+Z "), "").replace(Regex("\u001B\\[[0-9;]*m"), "") }
+                if (job.text("conclusion") == "failure") {
+                    val found = failureLines(all)
+                    // Without a recognised error line, the end of the log is the best clue.
+                    val report = found.ifEmpty { all.takeLast(40) }
+                    errors.append("Job: ${job.text("name")}\n")
+                    job.get("steps")?.asJsonArray?.map { it.asJsonObject }?.filter { it.text("conclusion") == "failure" }
+                        ?.forEach { errors.append("Failed step: ${it.text("name")}\n") }
+                    report.forEach { errors.append(it).append('\n') }
+                    errors.append('\n')
+                    found.forEach { lines.add(Line(it, red)) }
+                    if (found.isNotEmpty()) lines.add(Line("", plain))
+                }
                 all.takeLast(300).forEach { lines.add(Line(it, if (it.startsWith("e: ") || "##[error]" in it) red else plain)) }
             } catch (e: Exception) {
                 lines.add(Line("Log unavailable: ${e.message}", red))
@@ -365,28 +392,43 @@ private suspend fun runLog(vm: MainViewModel, id: Long): List<Line> = vm.withRep
         }
     }
     if (lines.isEmpty()) lines.add(Line("No jobs", plain))
-    lines
+    RunLog(lines, errors.toString().trim())
 }
 
 @Composable
 private fun LogDialog(vm: MainViewModel, run: RunItem, onClose: () -> Unit) {
-    var lines by remember(run.id) { mutableStateOf<List<Line>?>(null) }
+    var log by remember(run.id) { mutableStateOf<RunLog?>(null) }
+    val context = LocalContext.current
+    fun copy(text: String) {
+        // The clipboard cannot take very large text; the end of a log matters most.
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("GitGoUp Actions log", "${vm.repo} run #${run.number}\n\n" + text.takeLast(100_000)))
+        Toast.makeText(context, vm.t("تم النسخ", "Copied"), Toast.LENGTH_SHORT).show()
+    }
     LaunchedEffect(run.id) {
-        lines = try {
+        log = try {
             runLog(vm, run.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            listOf(Line(e.message ?: e.javaClass.simpleName, red))
+            RunLog(listOf(Line(e.message ?: e.javaClass.simpleName, red)), "")
         }
     }
     Dialog(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF0D1117)).padding(12.dp)) {
             Text("\u2066#${run.number} ${run.name}\u2069", color = plain, fontWeight = FontWeight.Bold)
-            if (lines == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            if (log == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                LazyColumn(Modifier.fillMaxWidth().height(420.dp).padding(vertical = 8.dp)) {
-                    items(lines.orEmpty()) { Text(it.text, color = it.color, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                LazyColumn(Modifier.fillMaxWidth().height(360.dp).padding(vertical = 8.dp)) {
+                    items(log?.lines.orEmpty()) { Text(it.text, color = it.color, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                }
+            }
+            log?.let { loaded ->
+                if (loaded.errors.isNotEmpty()) Button(onClick = { copy(loaded.errors) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(vm.t("نسخ سجل الفشل", "Copy failure log"))
+                }
+                OutlinedButton(onClick = { copy(loaded.lines.joinToString("\n") { it.text }) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(vm.t("نسخ السجل المعروض", "Copy shown log"))
                 }
             }
             TextButton(onClick = onClose) { Text(vm.t("إغلاق", "Close")) }

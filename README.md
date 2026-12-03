@@ -32,6 +32,7 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 - 🔍 **File diff** for modified files before pushing
 - 📥 **Choose a download folder** for build artifacts and release files
 - ⏯️ **Download manager:** progress in the header and notifications, stop, retry and open
+- 🧯 **Failure log**: see why a workflow run failed and copy the errors
 - 📄 **Duplicate names**: replace, rename or skip when a download or added file already exists
 - 🗑️ **Delete a repository** after typing its full name (sign-in requests the `delete_repo` scope)
 - 👀 **Preview** changes before pushing

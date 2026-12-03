@@ -95,7 +95,7 @@ object Downloads {
             val self = coroutineContext[Job]
             try {
                 val url = address()
-                val saved = withContext(Dispatchers.IO) { save(url, File(folder), fileName, replace, self!!) }
+                val saved = withContext(Dispatchers.IO) { save(app, url, File(folder), fileName, replace, self!!) }
                 file = saved; state = DownloadState.DONE; announce = true
             } catch (e: CancellationException) {
                 throw e
@@ -118,7 +118,7 @@ object Downloads {
 
     fun retry() { if (state == DownloadState.FAILED || state == DownloadState.STOPPED) retryAction?.invoke() }
 
-    private fun save(url: String, folder: File, clean: String, replace: Boolean, owner: Job): File {
+    private fun save(app: Context, url: String, folder: File, clean: String, replace: Boolean, owner: Job): File {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot open the download folder")
         val part = File.createTempFile("download", ".part", folder)
         try {
