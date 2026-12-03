@@ -1,0 +1,271 @@
+package com.gitpusher.app
+
+import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.gitpusher.app.core.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val transport = OkTransport()
+    private val store = TokenStore(app)
+    private val prefs = app.getSharedPreferences("settings", 0)
+    private var token: String? = null
+
+    var arabic by mutableStateOf(prefs.getBoolean("arabic", Locale.getDefault().language == "ar"))
+        private set
+    fun t(ar: String, en: String) = if (arabic) ar else en
+    fun toggleLanguage() { arabic = !arabic; prefs.edit().putBoolean("arabic", arabic).apply() }
+
+    // account
+    val builtInClientId: String = BuildConfig.OAUTH_CLIENT_ID
+    var clientId by mutableStateOf(prefs.getString("client_id", "").orEmpty())
+    var login by mutableStateOf<String?>(null)
+        private set
+    var device by mutableStateOf<DeviceCode?>(null)
+        private set
+    val repos = mutableStateListOf<String>()
+    private var authJob: Job? = null
+
+    // repository
+    var repo by mutableStateOf(prefs.getString("repo", "").orEmpty())
+    var branch by mutableStateOf(prefs.getString("branch", "main").orEmpty())
+    private var branchTouched = prefs.contains("branch")
+    var newRepo by mutableStateOf(false)
+    var privateRepo by mutableStateOf(true)
+    var message by mutableStateOf("Update via Git Pusher " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
+    var authorName by mutableStateOf(prefs.getString("an", "").orEmpty())
+    var authorEmail by mutableStateOf(prefs.getString("am", "").orEmpty())
+
+    // zip and method
+    private var entries: List<ZipEntryData> = emptyList()
+    var zipName by mutableStateOf<String?>(null)
+        private set
+    var fileList by mutableStateOf<FileList?>(null)
+        private set
+    var stripRoot by mutableStateOf(true)
+        private set
+    var skipJunk by mutableStateOf(true)
+        private set
+    var mode by mutableStateOf(Mode.UPDATE)
+    var deleteMissing by mutableStateOf(false)
+
+    // release
+    var makeRelease by mutableStateOf(false)
+    var tag by mutableStateOf("")
+    var releaseName by mutableStateOf("")
+    var releaseBody by mutableStateOf("")
+    var prerelease by mutableStateOf(false)
+    var draft by mutableStateOf(false)
+
+    // status
+    var busy by mutableStateOf(false)
+        private set
+    var percent by mutableStateOf(0)
+        private set
+    var status by mutableStateOf("")
+        private set
+    var error by mutableStateOf<String?>(null)
+    var result by mutableStateOf<PushResult?>(null)
+        private set
+    var plan by mutableStateOf<Plan?>(null)
+
+    init {
+        store.load()?.let { saved -> viewModelScope.launch { signIn(saved) } }
+    }
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private suspend fun signIn(value: String) {
+        try {
+            val api = GitHubApi(transport, value)
+            val user = io { api.get("/user") }
+            token = value
+            login = user["login"].asString
+            store.save(value)
+            loadRepos()
+        } catch (e: Exception) {
+            if ((e as? ApiException)?.status == 401) store.clear()
+            else token = value
+            error = e.message
+        }
+    }
+
+    fun retrySignIn() { store.load()?.let { viewModelScope.launch { signIn(it) } } }
+
+    fun loadRepos() {
+        val value = token ?: return
+        viewModelScope.launch {
+            try {
+                val names = io {
+                    val api = GitHubApi(transport, value)
+                    val all = ArrayList<String>()
+                    for (page in 1..5) {
+                        val items = api.call("GET", "/user/repos?per_page=100&sort=pushed&page=$page").asJsonArray
+                        items.forEach { all.add(it.asJsonObject["full_name"].asString) }
+                        if (items.size() < 100) break
+                    }
+                    all
+                }
+                repos.clear(); repos.addAll(names)
+            } catch (e: Exception) { error = e.message }
+        }
+    }
+
+    fun startLogin() {
+        val id = builtInClientId.ifEmpty { clientId.trim() }
+        if (id.isEmpty()) { error = t("أدخل Client ID أولًا", "Enter the Client ID first"); return }
+        prefs.edit().putString("client_id", clientId.trim()).apply()
+        authJob?.cancel()
+        error = null
+        authJob = viewModelScope.launch {
+            try {
+                val auth = DeviceAuth(transport, id)
+                val code = io { auth.start() }
+                device = code
+                var interval = code.interval
+                val deadline = System.currentTimeMillis() + code.expiresIn * 1000L
+                while (System.currentTimeMillis() < deadline) {
+                    delay(interval * 1000L)
+                    // The network may drop while the app is in the background; keep waiting.
+                    val answer = try { io { auth.poll(code, interval) } } catch (e: IOException) { continue }
+                    when (answer) {
+                        is Poll.Wait -> interval = answer.interval
+                        is Poll.Success -> { device = null; signIn(answer.token); return@launch }
+                        is Poll.Failed -> { device = null; error = t("فشل تسجيل الدخول: ", "Sign-in failed: ") + answer.code; return@launch }
+                    }
+                }
+                device = null
+                error = t("انتهت صلاحية الرمز، حاول مجددًا", "The code expired, try again")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { device = null; error = e.message }
+        }
+    }
+
+    fun cancelLogin() { authJob?.cancel(); device = null }
+
+    fun logout() {
+        cancelLogin(); store.clear(); token = null; login = null; repos.clear(); plan = null; result = null
+    }
+
+    fun editRepo(value: String) { repo = value; plan = null }
+    fun editBranch(value: String) { branch = value; branchTouched = true; plan = null }
+
+    fun pickRepo(name: String) {
+        editRepo(name)
+        val value = token ?: return
+        if (branchTouched) return
+        viewModelScope.launch {
+            try { branch = io { GitHubApi(transport, value).get("/repos/$name")["default_branch"].asString } } catch (e: Exception) { error = e.message }
+        }
+    }
+
+    fun loadZip(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                val (name, parsed) = io {
+                    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "project.zip"
+                    val bytes = resolver.openInputStream(uri)!!.use { it.readBytes() }
+                    name to Zip.read(bytes)
+                }
+                entries = parsed; zipName = name; refreshFiles()
+            } catch (e: Exception) {
+                entries = emptyList(); zipName = null; fileList = null; error = e.message
+            } catch (e: OutOfMemoryError) {
+                entries = emptyList(); zipName = null; fileList = null; error = t("الملف كبير جدًا على ذاكرة الجهاز", "The zip is too large for this device")
+            }
+        }
+    }
+
+    private fun refreshFiles() { plan = null; fileList = if (zipName == null) null else Zip.fileList(entries, skipJunk, stripRoot) }
+    fun changeStrip(value: Boolean) { stripRoot = value; refreshFiles() }
+    fun changeJunk(value: Boolean) { skipJunk = value; refreshFiles() }
+
+    private fun request(): PushRequest? {
+        val target = parseRepo(repo, login.orEmpty()) ?: return fail(t("أدخل المستودع بصيغة owner/name", "Enter the repository as owner/name"))
+        val an = authorName.trim()
+        val am = authorEmail.trim()
+        if (an.isEmpty() != am.isEmpty()) return fail(t("املأ اسم صاحب الـ commit وبريده معًا، أو اتركهما فارغين", "Fill in both the author name and email, or neither"))
+        var release: Release? = null
+        if (makeRelease) {
+            val v = tag.trim()
+            if (!validTag(v)) return fail(t("أدخل وسمًا صالحًا مثل v1.0.0", "Enter a valid tag, e.g. v1.0.0"))
+            release = Release(v, releaseName.trim().ifEmpty { v }, releaseBody, draft, prerelease)
+        }
+        return PushRequest(
+            target.first, target.second, branch.trim().ifEmpty { "main" }, message.trim().ifEmpty { "Update via Git Pusher" }, mode,
+            deleteMissing, newRepo, privateRepo, if (an.isEmpty()) null else Author(an, am), release,
+        )
+    }
+
+    private fun fail(text: String): PushRequest? { error = text; return null }
+
+    fun preview() = execute { req, files, pusher -> plan = io { pusher.preview(req, files) } }
+
+    fun push() = execute { req, files, pusher ->
+        plan = null; result = null; percent = 2; status = t("جارٍ البدء…", "Starting…")
+        val done = io {
+            pusher.push(req, files) { step, p, detail ->
+                viewModelScope.launch {
+                    if (step == Step.REPO_CREATED) { repo = detail; newRepo = false }
+                    percent = maxOf(percent, p); status = stepText(step, detail)
+                }
+            }
+        }
+        result = done; percent = 100
+        status = if (done.releaseError != null) t("فشل إنشاء الإصدار", "Release failed") else t("تم", "Done")
+        repo = done.fullName; newRepo = false
+        prefs.edit().putString("repo", done.fullName).putString("branch", req.branch)
+            .putString("an", authorName.trim()).putString("am", authorEmail.trim()).apply()
+        if (done.releaseUrl != null) { makeRelease = false; tag = ""; releaseName = ""; releaseBody = "" }
+    }
+
+    private fun execute(block: suspend (PushRequest, List<ProjectFile>, Pusher) -> Unit) {
+        val value = token ?: return
+        val files = fileList?.files?.takeIf { it.isNotEmpty() } ?: run { error = t("اختر ملف zip", "Choose a zip file"); return }
+        val req = request() ?: return
+        if (busy) return
+        busy = true; error = null
+        viewModelScope.launch {
+            try {
+                block(req, files, Pusher(GitHubApi(transport, value)))
+            } catch (e: TagExistsException) {
+                error = t("الوسم موجود مسبقًا: ", "Tag already exists: ") + e.tag
+                percent = 0; status = ""
+            } catch (e: Exception) {
+                error = e.message ?: e.javaClass.simpleName
+                percent = 0; status = ""
+            } catch (e: OutOfMemoryError) {
+                error = t("نفدت ذاكرة الجهاز", "Out of memory")
+                percent = 0; status = ""
+            } finally { busy = false }
+        }
+    }
+
+    private fun stepText(step: Step, detail: String) = when (step) {
+        Step.INIT -> t("تهيئة مستودع فارغ…", "Initialising empty repository…")
+        Step.COMPARE -> t("مقارنة الملفات…", "Comparing files…")
+        Step.UPLOAD -> t("رفع الملفات ", "Uploading files ") + detail
+        Step.TREE -> t("بناء الشجرة…", "Building tree…")
+        Step.COMMIT -> t("إنشاء الـ commit…", "Creating commit…")
+        Step.BRANCH -> t("تحديث الفرع…", "Updating branch…")
+        Step.RELEASE -> t("إنشاء الإصدار…", "Creating release…")
+        Step.NEW_BRANCH -> t("سيُنشأ الفرع ", "Creating branch ") + detail
+        Step.REPO_CREATED -> t("تم إنشاء المستودع ", "Repository created ") + detail
+    }
+}
