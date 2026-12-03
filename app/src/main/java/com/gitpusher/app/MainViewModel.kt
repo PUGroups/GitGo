@@ -46,7 +46,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun t(ar: String, en: String) = if (arabic) ar else en
     fun toggleLanguage() { arabic = !arabic; prefs.edit().putBoolean("arabic", arabic).apply() }
 
-    var theme by mutableStateOf(ThemeMode.values().firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM)
+    var theme by mutableStateOf(ThemeMode.values().firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.DARK)
         private set
     fun changeTheme(value: ThemeMode) { theme = value; prefs.edit().putString("theme", value.name).apply() }
     var loadingRepos by mutableStateOf(false)
@@ -78,7 +78,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var branchTouched = prefs.contains("branch")
     var newRepo by mutableStateOf(false)
     var privateRepo by mutableStateOf(true)
-    var message by mutableStateOf("Update via Git Pusher " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
+    var message by mutableStateOf("Update via GitGo " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
     var authorName by mutableStateOf(prefs.getString("an", "").orEmpty())
     var authorEmail by mutableStateOf(prefs.getString("am", "").orEmpty())
 
@@ -342,7 +342,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             release = Release(v, releaseName.trim().ifEmpty { v }, releaseBody, draft, prerelease, page = makeRelease)
         }
         return PushRequest(
-            target.first, target.second, branch.trim().ifEmpty { "main" }, message.trim().ifEmpty { "Update via Git Pusher" }, mode,
+            target.first, target.second, branch.trim().ifEmpty { "main" }, message.trim().ifEmpty { "Update via GitGo" }, mode,
             deleteMissing && hasZip, newRepo, privateRepo, if (an.isEmpty()) null else Author(an, am), release,
         )
     }

@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/logo.png" width="140" alt="Git Pusher">
+<img src="docs/logo.png" width="140" alt="GitGo">
 
-# Git Pusher
+# GitGo
 
 **من ملف ZIP إلى GitHub... بلمسة واحدة، ومن هاتفك.**
 
@@ -36,7 +36,7 @@ Push a zipped project to GitHub from your Android phone: smart updates, change p
 
 ## 1. أنشئ OAuth App (مرة واحدة)
 1. GitHub ← Settings ← Developer settings ← OAuth Apps ← New OAuth App
-2. الاسم: Git Pusher، و Homepage و Callback URL: رابط مستودعك
+2. الاسم: GitGo، و Homepage و Callback URL: رابط مستودعك
 3. فعّل **Enable Device Flow** ثم احفظ
 4. انسخ **Client ID** (لا تحتاج Client Secret)
 
@@ -45,7 +45,7 @@ Push a zipped project to GitHub from your Android phone: smart updates, change p
 (أو اتركه واكتبه داخل التطبيق)
 
 ## 3. البناء
-ارفع المشروع إلى الفرع `main`، ثم من تبويب Actions نزّل `GitPusher-apk`.
+ارفع المشروع إلى الفرع `main`، ثم من تبويب Actions نزّل `GitGo-apk`.
 دفع وسم مثل `v1.0.0` يرفق الـ APK بالإصدار.
 
 ## 4. مفتاح التوقيع
@@ -60,3 +60,5 @@ Push a zipped project to GitHub from your Android phone: smart updates, change p
 ## 📄 الترخيص
 
 [Apache License 2.0](LICENSE): يمكنك استخدام المشروع وتعديله ونشره، بشرط إرفاق الترخيص والإبقاء على حقوق النشر ومحتوى ملف [NOTICE](NOTICE) الذي يذكر المصدر.
+
+GitGo تطبيق مستقل، غير تابع لـ GitHub ولا معتمد منها.

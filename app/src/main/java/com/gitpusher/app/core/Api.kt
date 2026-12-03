@@ -32,7 +32,7 @@ class GitHubApi(private val transport: Transport, private val token: String, pri
             val res = try {
                 transport.send(
                     method, "https://api.github.com$path",
-                    mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28", "User-Agent" to "GitPusher"),
+                    mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28", "User-Agent" to "GitGo"),
                     body?.let { gson.toJson(it) },
                 )
             } catch (e: IOException) {

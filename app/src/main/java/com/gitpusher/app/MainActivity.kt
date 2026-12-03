@@ -48,14 +48,16 @@ import androidx.compose.ui.unit.sp
 import com.gitpusher.app.core.Mode
 
 private val darkColors = darkColorScheme(
-    primary = Color(0xFFD97757), onPrimary = Color(0xFF1A0F0A), background = Color(0xFF0B0B0B), onBackground = Color(0xFFECE9DF),
-    surface = Color(0xFF151515), onSurface = Color(0xFFECE9DF), surfaceVariant = Color(0xFF212121), onSurfaceVariant = Color(0xFFA6A398),
-    secondaryContainer = Color(0xFF4A2D22), onSecondaryContainer = Color(0xFFFFDBCF), error = Color(0xFFEF7B73), outline = Color(0xFF6D6A62),
+    primary = Color(0xFF5AAEFF), onPrimary = Color(0xFF06142E), background = Color(0xFF1B2028), onBackground = Color(0xFFF2F6FF),
+    surface = Color(0xFF232A36), onSurface = Color(0xFFF2F6FF), surfaceVariant = Color(0xFF2D3544), onSurfaceVariant = Color(0xFFA3AFC4),
+    secondary = Color(0xFFA78BFA), onSecondary = Color(0xFF1E0F4D), secondaryContainer = Color(0xFF2E2A72), onSecondaryContainer = Color(0xFFE2E0FF),
+    error = Color(0xFFFF8A80), outline = Color(0xFF66738C),
 )
 private val lightColors = lightColorScheme(
-    primary = Color(0xFFAD4A29), onPrimary = Color.White, background = Color(0xFFF6F3EE), onBackground = Color(0xFF1C1A17),
-    surface = Color.White, onSurface = Color(0xFF1C1A17), surfaceVariant = Color(0xFFEDE9E1), onSurfaceVariant = Color(0xFF5E5A52),
-    secondaryContainer = Color(0xFFFFDBCF), onSecondaryContainer = Color(0xFF3A0B00), error = Color(0xFFB3261E), outline = Color(0xFF8A857B),
+    primary = Color(0xFF2557C7), onPrimary = Color.White, background = Color(0xFFF3F6FC), onBackground = Color(0xFF161B26),
+    surface = Color.White, onSurface = Color(0xFF161B26), surfaceVariant = Color(0xFFE6EBF5), onSurfaceVariant = Color(0xFF505B70),
+    secondary = Color(0xFF6D3FD1), onSecondary = Color.White, secondaryContainer = Color(0xFFE5E0FF), onSecondaryContainer = Color(0xFF221266),
+    error = Color(0xFFB3261E), outline = Color(0xFF7C879C),
 )
 private val muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 private val accent: Color @Composable get() = MaterialTheme.colorScheme.primary
@@ -71,7 +73,11 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            val scheme = if (dark) darkColors else lightColors
+            val base = if (dark) darkColors else lightColors
+            val scheme = base.copy(
+                surfaceContainerLowest = base.surface, surfaceContainerLow = base.surface, surfaceContainer = base.surface,
+                surfaceContainerHigh = base.surface, surfaceContainerHighest = base.surfaceVariant,
+            )
             SideEffect {
                 // Keep the system bars readable in both themes.
                 window.statusBarColor = scheme.background.toArgb()
@@ -260,7 +266,7 @@ private fun TokenOption(vm: MainViewModel) {
             Text(vm.t("دخول بالتوكن", "Connect with token"))
         }
         Text(vm.t("ليس لديك توكن؟ أنشئه ثم انسخه والصقه أعلاه.", "No token yet? Create one, copy it, and paste it above."), color = muted, fontSize = 13.sp)
-        OutlinedButton(onClick = { create("https://github.com/settings/tokens/new?scopes=repo,workflow&description=Git%20Pusher") }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { create("https://github.com/settings/tokens/new?scopes=repo,workflow&description=GitGo") }, modifier = Modifier.fillMaxWidth()) {
             Text(vm.t("بناء توكن كلاسيك", "Create classic token"))
         }
         OutlinedButton(onClick = { create("https://github.com/settings/personal-access-tokens/new") }, modifier = Modifier.fillMaxWidth()) {

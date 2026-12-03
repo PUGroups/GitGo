@@ -53,11 +53,11 @@ fun IconLabel(@DrawableRes icon: Int, text: String) {
 fun Header(vm: MainViewModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(Color(0xFFF09A72), Color(0xFFC4512F)))),
+            Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(Color(0xFF1B2028), Color(0xFF17205E)))),
             contentAlignment = Alignment.Center,
         ) {
             // The drawable keeps the launcher safe zone, so it is drawn larger than its box.
-            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.requiredSize(82.dp))
+            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.requiredSize(92.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(stringResource(R.string.app_name), fontSize = 24.sp, fontWeight = FontWeight.Bold)

@@ -126,7 +126,7 @@ class Pusher(private val api: GitHubApi) {
         var state = resolveBase(base, req.branch, req.mode)
         if (state.empty) {
             progress.report(Step.INIT, 4, "")
-            api.call("PUT", "$base/contents/.gitpusher", mapOf("message" to "Initialize repository", "content" to "aW5pdA=="))
+            api.call("PUT", "$base/contents/.gitgo", mapOf("message" to "Initialize repository", "content" to "aW5pdA=="))
             state = resolveBase(base, req.branch, req.mode)
         }
         if (!state.onBranch) progress.report(Step.NEW_BRANCH, 5, req.branch)

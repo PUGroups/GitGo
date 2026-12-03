@@ -69,7 +69,7 @@ private fun ProgressBar(fraction: Float, running: Boolean, failed: Boolean) {
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
         0.65f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "alpha",
     )
-    val colors = if (failed) listOf(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error) else listOf(Color(0xFFF09A72), Color(0xFFC4512F))
+    val colors = if (failed) listOf(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error) else listOf(Color(0xFF5BC8FF), Color(0xFF3B6FE0), Color(0xFF9B4DFF))
     Box(Modifier.fillMaxWidth().height(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
         val alpha = if (running) pulse else 1f
         Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(CircleShape).background(Brush.horizontalGradient(colors.map { it.copy(alpha = alpha) })))
@@ -106,7 +106,7 @@ private fun LogWindow(vm: MainViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = {
             val text = vm.logs.joinToString("\n") { "${it.time} ${it.text}" }
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Git Pusher log", text))
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("GitGo log", text))
         }) { Text(vm.t("نسخ السجل", "Copy log")) }
         TextButton(onClick = vm::clearLogs, enabled = !vm.busy) { Text(vm.t("مسح", "Clear")) }
     }
