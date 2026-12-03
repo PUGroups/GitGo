@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitpusher.app.core.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -567,7 +568,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun fail(text: String): PushRequest? { error = text; return null }
 
-    fun preview() = execute { req, files, pusher ->
+    fun preview() = execute(upload = false) { req, files, pusher, _ ->
         status = t("جارٍ تجهيز المعاينة…", "Preparing preview…")
         log(status)
         val ready = io { pusher.preview(req, files) }
@@ -575,16 +576,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         log("+${ready.add.size} ~${ready.modified.size} -${ready.delete.size} =${ready.same.size}", LogKind.SUCCESS)
     }
 
-    fun push() = execute { req, files, pusher ->
+    fun push() = execute(upload = true) { req, files, pusher, created ->
         plan = null; result = null; percent = 2; status = t("جارٍ البدء…", "Starting…")
         log("${req.owner}/${req.repo} @ ${req.branch}")
         log(if (files.isEmpty()) t("إرسال التاغ بدون ملفات", "Sending the tag without files") else t("عدد الملفات: ", "Files: ") + files.size)
         val done = io {
             pusher.push(req, files) { step, p, detail ->
-                viewModelScope.launch {
-                    if (step == Step.REPO_CREATED) { repo = detail; newRepo = false }
+                // Not the screen's scope: the notification keeps moving after the screen is gone.
+                Uploads.scope.launch {
+                    if (step == Step.REPO_CREATED) { repo = detail; newRepo = false; created() }
                     percent = maxOf(percent, p); status = stepText(step, detail)
                     log(status)
+                    Uploads.progress(percent, status)
                 }
             }
         }
@@ -601,7 +604,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshRepoInfo()
     }
 
-    private fun execute(block: suspend (PushRequest, List<ProjectFile>, Pusher) -> Unit) {
+    private fun execute(upload: Boolean, block: suspend (PushRequest, List<ProjectFile>, Pusher, () -> Unit) -> Unit) {
         val value = token ?: return
         if (busy || reading) return
         if (!hasFiles && !sendTag) { error = t("أضف ملفات أو فعّل إرسال التاغ", "Add files or turn on the tag"); return }
@@ -610,20 +613,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!hasFiles && newRepo) { error = t("المستودع الجديد يحتاج ملفات", "A new repository needs files"); return }
         val files = outgoing() ?: return
         val req = request() ?: return
+        // A push started by an earlier screen may still be running.
+        if (Uploads.running) { error = t("هناك رفع جارٍ، انتظر إشعار انتهائه", "An upload is running, wait for its notification"); return }
+        launchPush(upload, req, files, Pusher(GitHubApi(transport, value)), block)
+    }
+
+    private fun launchPush(
+        upload: Boolean, req: PushRequest, files: List<ProjectFile>, pusher: Pusher,
+        block: suspend (PushRequest, List<ProjectFile>, Pusher, () -> Unit) -> Unit,
+    ) {
+        if (busy || Uploads.running) return
         busy = true; error = null; failed = false
         logs.clear(); result = null; percent = 0; status = ""
-        viewModelScope.launch {
+        val name = "${req.owner}/${req.repo}"
+        if (upload) Uploads.begin(getApplication(), name, t("جارٍ البدء…", "Starting…"))
+        // A repository created by a failed attempt must not be created again.
+        var next = req
+        fun failedUpload() {
+            if (!upload) return
+            // A force push is confirmed in the app, never repeated from a notification.
+            val again: (() -> Unit)? = if (next.mode == Mode.FORCE) null else {
+                { launchPush(true, next, files, pusher, block) }
+            }
+            Uploads.finish(false, error.orEmpty(), again)
+        }
+        (if (upload) Uploads.scope else viewModelScope).launch {
             try {
-                block(req, files, Pusher(GitHubApi(transport, value)))
+                block(next, files, pusher) { next = next.copy(newRepo = false) }
+                // A failed tag or release does not offer a retry: the commit is already there.
+                if (upload) Uploads.finish(!failed, result?.releaseError ?: status)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: TagExistsException) {
                 error = t("الوسم موجود مسبقًا: ", "Tag already exists: ") + e.tag
-                onFailure()
+                onFailure(); failedUpload()
             } catch (e: Exception) {
                 error = e.message ?: e.javaClass.simpleName
-                onFailure()
+                onFailure(); failedUpload()
             } catch (e: OutOfMemoryError) {
                 error = t("نفدت ذاكرة الجهاز", "Out of memory")
-                onFailure()
+                onFailure(); failedUpload()
             } finally { busy = false }
         }
     }

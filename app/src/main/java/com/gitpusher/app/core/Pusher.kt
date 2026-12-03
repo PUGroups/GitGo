@@ -10,7 +10,7 @@ enum class Mode { UPDATE, ADD, FORCE }
 /** A tag to send. With [page] false only the git tag is created, without a GitHub Release. */
 class Release(val tag: String, val name: String, val body: String, val draft: Boolean, val prerelease: Boolean, val page: Boolean = true)
 class Author(val name: String, val email: String)
-class PushRequest(
+data class PushRequest(
     val owner: String, val repo: String, val branch: String, val message: String, val mode: Mode,
     val deleteMissing: Boolean = false, val newRepo: Boolean = false, val privateRepo: Boolean = true,
     val author: Author? = null, val release: Release? = null,

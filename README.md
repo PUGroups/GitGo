@@ -33,6 +33,7 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 - 📥 **Choose a download folder** for build artifacts and release files
 - ⏯️ **Download manager:** progress in the header and notifications, stop, retry and open
 - 🧯 **Failure log**: errors and yellow warnings of a workflow run with line numbers, ready to copy
+- ⬆️ **Background upload** with progress and result notifications, and upload again after a failure
 - 📦 **Download a repository as ZIP** into any folder
 - ⚡ **Faster downloads**: four connections, resume after a lost connection, speed shown, browser fallback
 - 📄 **Duplicate names**: replace, rename or skip when a download or added file already exists
