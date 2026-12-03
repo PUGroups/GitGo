@@ -12,6 +12,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
@@ -91,24 +97,31 @@ private fun Screen(vm: MainViewModel) {
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Git Pusher", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = vm::toggleLanguage) { Text(if (vm.arabic) "EN" else "AR") }
-        }
+        Header(vm)
         ThemePicker(vm)
         Account(vm)
         if (vm.login != null) {
             Repository(vm)
             ZipFile(vm)
-            Method(vm)
-            ReleaseCard(vm)
+            ExtraFiles(vm)
+            if (vm.hasFiles) Method(vm)
+            TagCard(vm)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val ready = !vm.busy && vm.fileList?.files?.isNotEmpty() == true
-                OutlinedButton(onClick = vm::preview, enabled = ready && vm.mode != Mode.FORCE, modifier = Modifier.weight(1f)) { Text(vm.t("معاينة", "Preview")) }
+                val ready = !vm.busy && (vm.hasFiles || vm.sendTag)
+                OutlinedButton(
+                    onClick = vm::preview, enabled = ready && vm.hasFiles && vm.mode != Mode.FORCE,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { IconLabel(R.drawable.gh_eye, vm.t("معاينة", "Preview")) }
                 Button(
-                    onClick = { if (vm.mode == Mode.FORCE) confirmForce = true else vm.push() },
-                    enabled = ready, modifier = Modifier.weight(2f),
-                ) { Text(vm.t("ارفع الآن", "Push now")) }
+                    onClick = { if (vm.hasZip && vm.mode == Mode.FORCE) confirmForce = true else vm.push() },
+                    enabled = ready, modifier = Modifier.weight(2f).height(52.dp),
+                ) {
+                    when {
+                        !vm.hasFiles && vm.sendTag -> IconLabel(R.drawable.gh_tag, vm.t("أرسل التاغ فقط", "Send tag only"))
+                        vm.sendTag -> IconLabel(R.drawable.gh_upload, vm.t("ارفع الملفات + التاغ", "Push files + tag"))
+                        else -> IconLabel(R.drawable.gh_upload, vm.t("ارفع الملفات", "Push files"))
+                    }
+                }
             }
         }
         Status(vm)
@@ -129,10 +142,15 @@ private fun Screen(vm: MainViewModel) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Section(title: String, @DrawableRes icon: Int, content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                    Glyph(icon, tint = MaterialTheme.colorScheme.onSecondaryContainer, size = 18.dp)
+                }
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
             content()
         }
     }
@@ -173,9 +191,19 @@ private fun copyAndOpen(context: Context, vm: MainViewModel, code: String, url: 
 private fun Account(vm: MainViewModel) {
     val login = vm.login
     if (login != null) {
-        Section(vm.t("الحساب", "Account")) {
-            Text("✓ @$login", color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF8FD19A) else Color(0xFF1F7A3D))
-            TextButton(onClick = vm::logout, enabled = !vm.busy) { Text(vm.t("تسجيل الخروج", "Log out")) }
+        Section(vm.t("حساب GitHub", "GitHub account"), R.drawable.gh_mark) {
+            val green = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF8FD19A) else Color(0xFF1F7A3D)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Avatar(vm.avatarUrl, R.drawable.gh_person, Modifier.size(44.dp).clip(CircleShape))
+                Column(Modifier.weight(1f)) {
+                    Text("@$login", fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Glyph(R.drawable.gh_check, tint = green, size = 12.dp)
+                        Text(vm.t("متصل", "Connected"), color = green, fontSize = 12.sp)
+                    }
+                }
+                TextButton(onClick = vm::logout, enabled = !vm.busy) { IconLabel(R.drawable.gh_sign_out, vm.t("خروج", "Log out")) }
+            }
         }
     } else {
         LoginOption(vm)
@@ -195,11 +223,11 @@ private fun LoginOption(vm: MainViewModel) {
             copyAndOpen(context, vm, code.userCode, code.url)
         }
     }
-    Section(vm.t("١. تسجيل الدخول", "1. Login")) {
+    Section(vm.t("١. تسجيل الدخول", "1. Login"), R.drawable.gh_mark) {
         if (code == null) {
             Text(vm.t("تُفتح صفحة GitHub في Chrome لتوافق على التحكم في مستودعاتك.", "GitHub opens in Chrome so you can approve access to your repositories."), color = muted, fontSize = 13.sp)
             if (vm.builtInClientId.isEmpty()) Field("OAuth Client ID", vm.clientId, { vm.clientId = it })
-            Button(onClick = vm::startLogin, enabled = !vm.signingIn, modifier = Modifier.fillMaxWidth()) { Text("Login with GitHub") }
+            Button(onClick = vm::startLogin, enabled = !vm.signingIn, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_mark, "Login with GitHub") }
         } else {
             Text(vm.t("نُسخ الرمز. الصقه في صفحة GitHub ثم اضغط Authorize وارجع إلى هنا.", "The code is copied. Paste it on the GitHub page, press Authorize, then come back."))
             Text(code.userCode, fontSize = 32.sp, fontFamily = FontFamily.Monospace, color = accent, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -221,7 +249,7 @@ private fun TokenOption(vm: MainViewModel) {
     // Deliberately not rememberSaveable: the token must not end up in saved instance state.
     var token by remember { mutableStateOf("") }
     fun create(url: String) { if (!openInChrome(context, url)) vm.error = url }
-    Section(vm.t("٢. التوكن", "2. Token")) {
+    Section(vm.t("٢. التوكن", "2. Token"), R.drawable.gh_key) {
         OutlinedTextField(
             token, { token = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(vm.t("الصق التوكن هنا", "Paste your token")) },
@@ -248,8 +276,8 @@ private fun ThemePicker(vm: MainViewModel) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             ThemeMode.SYSTEM to vm.t("النظام", "System"),
-            ThemeMode.LIGHT to vm.t("☀️ عادي", "☀️ Light"),
-            ThemeMode.DARK to vm.t("🌙 داكن", "🌙 Dark"),
+            ThemeMode.LIGHT to vm.t("فاتح", "Light"),
+            ThemeMode.DARK to vm.t("داكن", "Dark"),
         ).forEach { (mode, label) ->
             FilterChip(
                 selected = vm.theme == mode, onClick = { vm.changeTheme(mode) },
@@ -261,13 +289,14 @@ private fun ThemePicker(vm: MainViewModel) {
 
 /** A large, obvious button that opens and closes a section. */
 @Composable
-private fun Expander(title: String, hint: String, open: Boolean, onClick: () -> Unit) {
+private fun Expander(@DrawableRes icon: Int, title: String, hint: String, open: Boolean, onClick: () -> Unit) {
     FilledTonalButton(onClick, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(14.dp)) {
-        Column(Modifier.weight(1f)) {
+        Glyph(icon, size = 20.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Text(hint, fontSize = 12.sp)
         }
-        Text(if (open) "▲" else "▼")
+        Glyph(if (open) R.drawable.gh_up else R.drawable.gh_down)
     }
 }
 
@@ -276,15 +305,20 @@ private fun Repository(vm: MainViewModel) {
     var advanced by remember { mutableStateOf(false) }
     var showRepos by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
-    Section(vm.t("المستودع", "Repository")) {
+    Section(vm.t("المستودع", "Repository"), R.drawable.gh_repo) {
         Field("owner/name", vm.repo, vm::editRepo)
+        if (!vm.newRepo) vm.repoInfo?.let { ConnectedRepo(vm, it) }
         Expander(
-            vm.t("📁 مستودعاتي", "📁 My repositories"),
+            R.drawable.gh_repo,
+            vm.t("مستودعاتي", "My repositories"),
             if (vm.loadingRepos) vm.t("جارٍ التحميل…", "Loading…") else vm.t("اختر من قائمتك (${vm.repos.size})", "Pick from your list (${vm.repos.size})"),
             showRepos,
         ) { showRepos = !showRepos; if (showRepos && vm.repos.isEmpty()) vm.loadRepos() }
         if (showRepos) {
-            Field(vm.t("🔍 بحث", "🔍 Search"), search, { search = it })
+            OutlinedTextField(
+                search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text(vm.t("بحث", "Search")) }, leadingIcon = { Glyph(R.drawable.gh_search) },
+            )
             val found = vm.repos.filter { it.contains(search.trim(), ignoreCase = true) }
             if (vm.loadingRepos) LinearProgressIndicator(Modifier.fillMaxWidth())
             else if (found.isEmpty()) Text(vm.t("لا توجد نتائج", "No results"), color = muted)
@@ -292,16 +326,19 @@ private fun Repository(vm: MainViewModel) {
                 OutlinedButton(
                     onClick = { vm.pickRepo(name); showRepos = false; search = "" },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-                ) { Text(if (name == vm.repo) "✓ $name" else name, Modifier.fillMaxWidth()) }
+                ) {
+                    Glyph(if (name == vm.repo) R.drawable.gh_check else R.drawable.gh_repo)
+                    Text(name, Modifier.weight(1f).padding(horizontal = 10.dp))
+                }
             }
             if (found.size > 30) Text(vm.t("استخدم البحث لرؤية الباقي", "Search to see the rest"), color = muted, fontSize = 12.sp)
-            TextButton(onClick = vm::loadRepos, enabled = !vm.loadingRepos) { Text(vm.t("↻ تحديث القائمة", "↻ Refresh list")) }
+            TextButton(onClick = vm::loadRepos, enabled = !vm.loadingRepos) { IconLabel(R.drawable.gh_sync, vm.t("تحديث القائمة", "Refresh list")) }
         }
         Toggle(vm.t("إنشاء مستودع جديد", "Create a new repository"), null, vm.newRepo) { vm.newRepo = it; vm.plan = null }
         if (vm.newRepo) Toggle(vm.t("مستودع خاص", "Private repository"), null, vm.privateRepo) { vm.privateRepo = it }
         Field(vm.t("الفرع", "Branch"), vm.branch, vm::editBranch)
         Field(vm.t("رسالة الـ commit", "Commit message"), vm.message, { vm.message = it })
-        Expander(vm.t("⚙️ خيارات متقدمة", "⚙️ Advanced options"), vm.t("اسم وبريد صاحب الـ commit", "Commit author name and email"), advanced) { advanced = !advanced }
+        Expander(R.drawable.gh_commit, vm.t("خيارات متقدمة", "Advanced options"), vm.t("اسم وبريد صاحب الـ commit", "Commit author name and email"), advanced) { advanced = !advanced }
         if (advanced) {
             Text(vm.t("اتركهما فارغين لاستخدام حسابك على GitHub.", "Leave empty to use your GitHub account."), color = muted, fontSize = 12.sp)
             Field(vm.t("اسم صاحب الـ commit (اختياري)", "Author name (optional)"), vm.authorName, { vm.authorName = it })
@@ -313,11 +350,12 @@ private fun Repository(vm: MainViewModel) {
 @Composable
 private fun ZipFile(vm: MainViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::loadZip) }
-    Section(vm.t("ملف المشروع", "Project file")) {
+    Section(vm.t("ملف المشروع (ZIP)", "Project file (ZIP)"), R.drawable.gh_zip) {
         OutlinedButton(
             onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
             enabled = !vm.busy, modifier = Modifier.fillMaxWidth(),
-        ) { Text(vm.zipName ?: vm.t("اختر ملف .zip", "Choose a .zip file")) }
+        ) { IconLabel(R.drawable.gh_zip, vm.zipName ?: vm.t("اختر ملف .zip", "Choose a .zip file")) }
+        if (vm.zipName != null) TextButton(onClick = vm::clearZip, enabled = !vm.busy) { IconLabel(R.drawable.gh_x, vm.t("إزالة ملف zip", "Remove zip")) }
         vm.fileList?.let { list ->
             Text("${list.files.size} ${vm.t("ملف", "files")} · ${list.skipped} ${vm.t("مُتجاهَل", "skipped")}", color = accent)
             if (list.root.isNotEmpty()) Text(vm.t("أُزيل المجلد الجذر: ", "Root folder removed: ") + list.root, color = muted)
@@ -337,7 +375,7 @@ private fun Code(lines: List<String>) {
 
 @Composable
 private fun Method(vm: MainViewModel) {
-    Section(vm.t("طريقة الرفع", "Upload method")) {
+    Section(vm.t("طريقة الرفع", "Upload method"), R.drawable.gh_upload) {
         listOf(
             Triple(Mode.UPDATE, vm.t("تحديث ذكي", "Smart update"), vm.t("يرفع المتغير والجديد ويحافظ على التاريخ", "Changed and new files, keeps history")),
             Triple(Mode.ADD, vm.t("إضافة ملفات جديدة", "Add new files only"), vm.t("لا يعدّل ولا يحذف شيئًا", "Never edits or deletes")),
@@ -359,35 +397,66 @@ private fun Method(vm: MainViewModel) {
 }
 
 @Composable
-private fun ReleaseCard(vm: MainViewModel) {
-    Section(vm.t("الإصدار (اختياري)", "Release (optional)")) {
-        Toggle(vm.t("إنشاء Release", "Create a release"), vm.t("على نفس الـ commit بعد الرفع", "On the same commit, after the push"), vm.makeRelease) { vm.makeRelease = it }
-        if (vm.makeRelease) {
-            Field(vm.t("وسم الإصدار (Tag) مثل v1.0.0", "Tag, e.g. v1.0.0"), vm.tag, { vm.tag = it })
-            Field(vm.t("عنوان الإصدار (اختياري)", "Title (optional)"), vm.releaseName, { vm.releaseName = it })
-            Field(vm.t("وصف الإصدار", "Description"), vm.releaseBody, { vm.releaseBody = it }, lines = 5)
-            Toggle(vm.t("إصدار تجريبي", "Pre-release"), null, vm.prerelease) { vm.prerelease = it }
-            Toggle(vm.t("مسودة", "Draft"), null, vm.draft) { vm.draft = it }
+private fun TagCard(vm: MainViewModel) {
+    Section(vm.t("التاغ والإصدار (اختياري)", "Tag and release (optional)"), R.drawable.gh_tag) {
+        Toggle(vm.t("إرسال تاغ", "Send a tag"), vm.t("وحده أو مع الملفات", "On its own or with files"), vm.sendTag) { vm.sendTag = it }
+        if (vm.sendTag) {
+            Text(
+                if (vm.hasFiles) vm.t("يوضع التاغ على الـ commit بعد رفع الملفات.", "The tag goes on the commit after the files are pushed.")
+                else vm.t("بلا ملفات: يوضع التاغ على آخر commit في الفرع.", "No files: the tag goes on the latest commit of the branch."),
+                color = accent, fontSize = 12.sp,
+            )
+            Field(vm.t("اسم التاغ مثل v1.0.0", "Tag, e.g. v1.0.0"), vm.tag, { vm.tag = it })
+            Toggle(vm.t("إنشاء Release أيضًا", "Also create a Release"), vm.t("صفحة إصدار بعنوان ووصف", "A release page with title and notes"), vm.makeRelease) { vm.makeRelease = it }
+            if (vm.makeRelease) {
+                Field(vm.t("عنوان الإصدار (اختياري)", "Title (optional)"), vm.releaseName, { vm.releaseName = it })
+                Field(vm.t("وصف الإصدار", "Description"), vm.releaseBody, { vm.releaseBody = it }, lines = 5)
+                Toggle(vm.t("إصدار تجريبي", "Pre-release"), null, vm.prerelease) { vm.prerelease = it }
+                Toggle(vm.t("مسودة", "Draft"), null, vm.draft) { vm.draft = it }
+            }
         }
     }
 }
 
 @Composable
+private fun ExtraFiles(vm: MainViewModel) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addFiles(it) }
+    Section(vm.t("إضافة ملفات", "Add files"), R.drawable.gh_file_added) {
+        Text(vm.t("ملفات منفردة، وحدها أو مع ملف zip.", "Single files, on their own or with the zip."), color = muted, fontSize = 13.sp)
+        OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
+            IconLabel(R.drawable.gh_file_added, vm.t("اختر ملفات", "Choose files"))
+        }
+        if (vm.added.isNotEmpty()) {
+            Field(vm.t("المجلد في المستودع (اختياري)", "Folder in repository (optional)"), vm.addedFolder, vm::editFolder)
+            vm.added.forEach { file ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(R.drawable.gh_file, tint = accent)
+                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(file.name)
+                        Text(sizeText(file.data.size), color = muted, fontSize = 12.sp)
+                    }
+                    IconButton(onClick = { vm.removeAdded(file) }, enabled = !vm.busy) {
+                        Icon(painterResource(R.drawable.gh_x), vm.t("إزالة", "Remove"), Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun sizeText(bytes: Int) = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+}
+
+@Composable
 private fun Status(vm: MainViewModel) {
-    val uri = LocalUriHandler.current
     vm.plan?.let { plan ->
-        Section(vm.t("المعاينة", "Preview")) {
+        Section(vm.t("المعاينة", "Preview"), R.drawable.gh_eye) {
             Text(vm.t("جديد ${plan.add.size} · معدَّل ${plan.modified.size} · محذوف ${plan.delete.size} · مطابق ${plan.same.size}", "added ${plan.add.size} · modified ${plan.modified.size} · removed ${plan.delete.size} · unchanged ${plan.same.size}"))
             Code(plan.add.take(80).map { "+ ${it.path}" } + plan.modified.take(80).map { "~ ${it.path}" } + plan.delete.take(80).map { "- $it" })
         }
     }
-    if (vm.busy || vm.result != null) Section(vm.status.ifEmpty { vm.t("يرجى الانتظار…", "Please wait…") }) {
-        LinearProgressIndicator(progress = { vm.percent / 100f }, modifier = Modifier.fillMaxWidth())
-        vm.result?.let { done ->
-            if (!done.changed) Text(vm.t("لا توجد تغييرات في الملفات", "No file changes"))
-            TextButton(onClick = { uri.openUri(done.commitUrl) }) { Text("Commit ${done.sha.take(7)}") }
-            done.releaseUrl?.let { url -> TextButton(onClick = { uri.openUri(url) }) { Text(vm.t("فتح الإصدار", "Open release")) } }
-            done.releaseError?.let { Text(vm.t("الملفات على GitHub لكن الإصدار فشل، أعد المحاولة بالتحديث الذكي: ", "Files are on GitHub but the release failed, retry with Smart update: ") + it, color = MaterialTheme.colorScheme.error) }
-        }
-    }
+    if (vm.busy || vm.logs.isNotEmpty()) ProgressCard(vm)
 }

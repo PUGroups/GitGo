@@ -15,12 +15,25 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+class RepoInfo(
+    val fullName: String, val avatarUrl: String, val description: String?, val isPrivate: Boolean,
+    val defaultBranch: String, val language: String?, val stars: Int,
+)
+
+class AddedFile(val name: String, val data: ByteArray)
+
+enum class LogKind { INFO, SUCCESS, ERROR }
+class LogLine(val time: String, val text: String, val kind: LogKind)
+
+private const val MAX_ADDED_BYTES = 40 * 1024 * 1024
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val transport = OkTransport()
@@ -44,6 +57,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var clientId by mutableStateOf(prefs.getString("client_id", "").orEmpty())
     var login by mutableStateOf<String?>(null)
         private set
+    var avatarUrl by mutableStateOf<String?>(null)
+        private set
+    var repoInfo by mutableStateOf<RepoInfo?>(null)
+        private set
+    private var infoJob: Job? = null
     var device by mutableStateOf<DeviceCode?>(null)
         private set
     val repos = mutableStateListOf<String>()
@@ -77,8 +95,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var mode by mutableStateOf(Mode.UPDATE)
     var deleteMissing by mutableStateOf(false)
 
-    // release
-    var makeRelease by mutableStateOf(false)
+    // files added by hand
+    val added = mutableStateListOf<AddedFile>()
+    var addedFolder by mutableStateOf("")
+        private set
+    fun editFolder(value: String) { addedFolder = value; plan = null }
+
+    // tag and release
+    var sendTag by mutableStateOf(false)
+    var makeRelease by mutableStateOf(true)
     var tag by mutableStateOf("")
     var releaseName by mutableStateOf("")
     var releaseBody by mutableStateOf("")
@@ -96,6 +121,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var result by mutableStateOf<PushResult?>(null)
         private set
     var plan by mutableStateOf<Plan?>(null)
+    val logs = mutableStateListOf<LogLine>()
+    var failed by mutableStateOf(false)
+        private set
+
+    private fun log(text: String, kind: LogKind = LogKind.INFO) {
+        logs.add(LogLine(SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()), text, kind))
+        if (logs.size > 500) logs.removeAt(0)
+    }
+    fun clearLogs() { logs.clear(); result = null; failed = false; percent = 0; status = "" }
 
     init {
         store.load()?.let { saved -> viewModelScope.launch { signIn(saved) } }
@@ -112,12 +146,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val user = response.obj
             token = value
             login = user["login"].asString
+            avatarUrl = user.get("avatar_url")?.asString
             store.save(value)
             hasSavedSession = true
             // Only classic and OAuth tokens report scopes; fine-grained tokens send no header.
             val scopes = response.headers["x-oauth-scopes"]?.split(',')?.map { it.trim() }
             if (scopes != null && "repo" !in scopes) error = t("التوكن ينقصه صلاحية repo", "The token is missing the repo scope")
             loadRepos()
+            refreshRepoInfo()
         } catch (e: Exception) {
             if ((e as? ApiException)?.status == 401) {
                 if (store.load() == value) { store.clear(); hasSavedSession = false }
@@ -191,19 +227,86 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         cancelLogin(); store.clear(); hasSavedSession = false; token = null; login = null; repos.clear(); plan = null; result = null
+        avatarUrl = null; infoJob?.cancel(); repoInfo = null; clearLogs()
     }
 
-    fun editRepo(value: String) { repo = value; plan = null }
+    fun editRepo(value: String) { repo = value; plan = null; refreshRepoInfo(wait = 700) }
     fun editBranch(value: String) { branch = value; branchTouched = true; plan = null }
 
     fun pickRepo(name: String) {
-        editRepo(name)
-        val value = token ?: return
+        repo = name; plan = null
         branchTouched = false // a newly picked repository starts on its default branch
-        viewModelScope.launch {
-            try { branch = io { GitHubApi(transport, value).get("/repos/$name")["default_branch"].asString } } catch (e: Exception) { error = e.message }
+        refreshRepoInfo()
+    }
+
+    /** Loads the card of the connected repository. Failures only hide the card: the name may be half typed. */
+    private fun refreshRepoInfo(wait: Long = 0) {
+        infoJob?.cancel()
+        repoInfo = null
+        val value = token ?: return
+        val target = parseRepo(repo, login.orEmpty()) ?: return
+        val picked = wait == 0L && !branchTouched
+        infoJob = viewModelScope.launch {
+            delay(wait)
+            try {
+                val j = io { GitHubApi(transport, value).get("/repos/${target.first}/${target.second}") }
+                fun text(key: String) = j.get(key)?.takeUnless { it.isJsonNull }?.asString
+                val info = RepoInfo(
+                    j["full_name"].asString, j["owner"].asJsonObject["avatar_url"].asString, text("description"),
+                    j["private"].asBoolean, j["default_branch"].asString, text("language"), j["stargazers_count"].asInt,
+                )
+                repoInfo = info
+                if (picked && !branchTouched) branch = info.defaultBranch
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { repoInfo = null; if (picked) error = e.message }
         }
     }
+
+    fun addFiles(uris: List<Uri>) {
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            for (uri in uris) {
+                try {
+                    val file = io {
+                        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
+                        // Read at most one byte past the limit, so a huge file is never loaded whole.
+                        val out = ByteArrayOutputStream()
+                        resolver.openInputStream(uri)!!.use { input ->
+                            val chunk = ByteArray(65536)
+                            while (out.size() <= MAX_ADDED_BYTES) {
+                                val n = input.read(chunk)
+                                if (n < 0) break
+                                out.write(chunk, 0, n)
+                            }
+                        }
+                        AddedFile(name, out.toByteArray())
+                    }
+                    if (file.data.size > MAX_ADDED_BYTES) { error = t("الملف أكبر من 40 ميغابايت: ", "File is larger than 40 MB: ") + file.name; continue }
+                    added.removeAll { it.name == file.name }
+                    added.add(file)
+                    plan = null
+                } catch (e: Exception) { error = e.message
+                } catch (e: OutOfMemoryError) { error = t("نفدت ذاكرة الجهاز", "Out of memory") }
+            }
+        }
+    }
+
+    fun removeAdded(file: AddedFile) { added.remove(file); plan = null }
+    fun clearZip() { entries = emptyList(); zipName = null; refreshFiles() }
+
+    /** Zip files plus hand-added files; a hand-added file replaces a zip file with the same path. */
+    private fun outgoing(): List<ProjectFile>? {
+        val all = LinkedHashMap<String, ProjectFile>()
+        fileList?.files?.forEach { all[it.path] = it }
+        for (file in added) {
+            val path = addedPath(addedFolder, file.name) ?: run { error = t("مسار المجلد غير صالح", "Invalid folder path"); return null }
+            all[path] = ProjectFile(path, 0) { file.data }
+        }
+        return all.values.toList()
+    }
+
+    val hasZip get() = fileList?.files?.isNotEmpty() == true
+    val hasFiles get() = hasZip || added.isNotEmpty()
 
     fun loadZip(uri: Uri) {
         viewModelScope.launch {
@@ -233,59 +336,83 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val am = authorEmail.trim()
         if (an.isEmpty() != am.isEmpty()) return fail(t("املأ اسم صاحب الـ commit وبريده معًا، أو اتركهما فارغين", "Fill in both the author name and email, or neither"))
         var release: Release? = null
-        if (makeRelease) {
+        if (sendTag) {
             val v = tag.trim()
             if (!validTag(v)) return fail(t("أدخل وسمًا صالحًا مثل v1.0.0", "Enter a valid tag, e.g. v1.0.0"))
-            release = Release(v, releaseName.trim().ifEmpty { v }, releaseBody, draft, prerelease)
+            release = Release(v, releaseName.trim().ifEmpty { v }, releaseBody, draft, prerelease, page = makeRelease)
         }
         return PushRequest(
             target.first, target.second, branch.trim().ifEmpty { "main" }, message.trim().ifEmpty { "Update via Git Pusher" }, mode,
-            deleteMissing, newRepo, privateRepo, if (an.isEmpty()) null else Author(an, am), release,
+            deleteMissing && hasZip, newRepo, privateRepo, if (an.isEmpty()) null else Author(an, am), release,
         )
     }
 
     private fun fail(text: String): PushRequest? { error = text; return null }
 
-    fun preview() = execute { req, files, pusher -> plan = io { pusher.preview(req, files) } }
+    fun preview() = execute { req, files, pusher ->
+        status = t("جارٍ تجهيز المعاينة…", "Preparing preview…")
+        log(status)
+        val ready = io { pusher.preview(req, files) }
+        plan = ready; status = t("المعاينة جاهزة", "Preview ready")
+        log("+${ready.add.size} ~${ready.modified.size} -${ready.delete.size} =${ready.same.size}", LogKind.SUCCESS)
+    }
 
     fun push() = execute { req, files, pusher ->
         plan = null; result = null; percent = 2; status = t("جارٍ البدء…", "Starting…")
+        log("${req.owner}/${req.repo} @ ${req.branch}")
+        log(if (files.isEmpty()) t("إرسال التاغ بدون ملفات", "Sending the tag without files") else t("عدد الملفات: ", "Files: ") + files.size)
         val done = io {
             pusher.push(req, files) { step, p, detail ->
                 viewModelScope.launch {
                     if (step == Step.REPO_CREATED) { repo = detail; newRepo = false }
                     percent = maxOf(percent, p); status = stepText(step, detail)
+                    log(status)
                 }
             }
         }
         result = done; percent = 100
-        status = if (done.releaseError != null) t("فشل إنشاء الإصدار", "Release failed") else t("تم", "Done")
+        status = if (done.releaseError != null) t("فشل إرسال التاغ أو الإصدار", "Tag or release failed") else t("تم", "Done")
+        if (!done.changed && files.isNotEmpty()) log(t("لم تتغير أي ملفات", "No file changes"))
+        else if (done.changed) log("commit ${done.sha.take(7)}", LogKind.SUCCESS)
+        done.releaseError?.let { failed = true; log(it, LogKind.ERROR) } ?: log(status, LogKind.SUCCESS)
         repo = done.fullName; newRepo = false
         prefs.edit().putString("repo", done.fullName).putString("branch", req.branch)
             .putString("an", authorName.trim()).putString("am", authorEmail.trim()).apply()
-        if (done.releaseUrl != null) { makeRelease = false; tag = ""; releaseName = ""; releaseBody = "" }
+        if (done.releaseUrl != null || done.tagUrl != null) { sendTag = false; tag = ""; releaseName = ""; releaseBody = "" }
+        refreshRepoInfo()
     }
 
     private fun execute(block: suspend (PushRequest, List<ProjectFile>, Pusher) -> Unit) {
         val value = token ?: return
-        val files = fileList?.files?.takeIf { it.isNotEmpty() } ?: run { error = t("اختر ملف zip", "Choose a zip file"); return }
-        val req = request() ?: return
         if (busy) return
-        busy = true; error = null
+        if (!hasFiles && !sendTag) { error = t("أضف ملفات أو فعّل إرسال التاغ", "Add files or turn on the tag"); return }
+        // Without a zip, a force push would wipe the repository and keep only the added files.
+        if (hasFiles && !hasZip && mode == Mode.FORCE) { error = t("الرفع الإجباري يتطلب ملف zip", "Force push needs a zip file"); return }
+        if (!hasFiles && newRepo) { error = t("المستودع الجديد يحتاج ملفات", "A new repository needs files"); return }
+        val files = outgoing() ?: return
+        val req = request() ?: return
+        busy = true; error = null; failed = false
+        logs.clear(); result = null; percent = 0; status = ""
         viewModelScope.launch {
             try {
                 block(req, files, Pusher(GitHubApi(transport, value)))
             } catch (e: TagExistsException) {
                 error = t("الوسم موجود مسبقًا: ", "Tag already exists: ") + e.tag
-                percent = 0; status = ""
+                onFailure()
             } catch (e: Exception) {
                 error = e.message ?: e.javaClass.simpleName
-                percent = 0; status = ""
+                onFailure()
             } catch (e: OutOfMemoryError) {
                 error = t("نفدت ذاكرة الجهاز", "Out of memory")
-                percent = 0; status = ""
+                onFailure()
             } finally { busy = false }
         }
+    }
+
+    /** Keeps the progress where it stopped and records the reason in the log. */
+    private fun onFailure() {
+        failed = true; status = t("فشلت العملية", "Failed")
+        error?.let { log(it, LogKind.ERROR) }
     }
 
     private fun stepText(step: Step, detail: String) = when (step) {
@@ -296,6 +423,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Step.COMMIT -> t("إنشاء الـ commit…", "Creating commit…")
         Step.BRANCH -> t("تحديث الفرع…", "Updating branch…")
         Step.RELEASE -> t("إنشاء الإصدار…", "Creating release…")
+        Step.TAG -> t("إرسال التاغ ", "Sending tag ") + detail
         Step.NEW_BRANCH -> t("سيُنشأ الفرع ", "Creating branch ") + detail
         Step.REPO_CREATED -> t("تم إنشاء المستودع ", "Repository created ") + detail
     }

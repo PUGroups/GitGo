@@ -32,12 +32,20 @@ class ZipEntryData(
     }
 }
 
-class ProjectFile(val path: String, val entry: ZipEntryData)
+/** A file to upload, from the zip or added by hand. [unix] is 0 when unknown. */
+class ProjectFile(val path: String, val unix: Int, val bytes: () -> ByteArray)
 class FileList(val files: List<ProjectFile>, val skipped: Int, val root: String)
 
 private fun le(b: ByteArray): ByteBuffer = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
 private fun ByteBuffer.u16(i: Int) = getShort(i).toInt() and 0xFFFF
 private fun ByteBuffer.u32(i: Int) = getInt(i).toLong() and 0xFFFFFFFFL
+
+/** Repository path for a hand-added file, or null when the folder or name is unsafe. */
+fun addedPath(folder: String, name: String): String? {
+    val parts = "$folder/$name".replace('\\', '/').split('/').map { it.trim() }.filter { it.isNotEmpty() && it != "." }
+    if (parts.isEmpty() || parts.any { it == ".." || it.equals(".git", ignoreCase = true) }) return null
+    return parts.joinToString("/")
+}
 
 object Zip {
     private val junk = Regex("(^|/)(\\.git|node_modules|__MACOSX)(/|$)|(^|/)(\\.DS_Store|Thumbs\\.db)$")
@@ -87,14 +95,14 @@ object Zip {
         for (e in entries) {
             val path = e.raw.replace('\\', '/').replace(Regex("^(\\./)+"), "").trimStart('/')
             if (path.isEmpty() || ".." in path.split('/') || (skipJunk && junk.containsMatchIn(path))) { skipped++; continue }
-            list.add(ProjectFile(path, e))
+            list.add(ProjectFile(path, e.unix, e::bytes))
         }
         var root = ""
         if (stripRoot && list.isNotEmpty()) {
             val first = list[0].path.substringBefore('/')
             if (list.all { it.path.startsWith("$first/") }) {
                 root = first
-                list = ArrayList(list.map { ProjectFile(it.path.substring(first.length + 1), it.entry) })
+                list = ArrayList(list.map { ProjectFile(it.path.substring(first.length + 1), it.unix, it.bytes) })
             }
         }
         return FileList(list, skipped, root)

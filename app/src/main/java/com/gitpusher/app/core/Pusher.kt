@@ -7,7 +7,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 enum class Mode { UPDATE, ADD, FORCE }
 
-class Release(val tag: String, val name: String, val body: String, val draft: Boolean, val prerelease: Boolean)
+/** A tag to send. With [page] false only the git tag is created, without a GitHub Release. */
+class Release(val tag: String, val name: String, val body: String, val draft: Boolean, val prerelease: Boolean, val page: Boolean = true)
 class Author(val name: String, val email: String)
 class PushRequest(
     val owner: String, val repo: String, val branch: String, val message: String, val mode: Mode,
@@ -20,10 +21,10 @@ class Plan(val add: List<PlannedFile>, val modified: List<PlannedFile>, val same
 
 class PushResult(
     val fullName: String, val sha: String, val changed: Boolean,
-    val releaseUrl: String? = null, val releaseError: String? = null,
+    val releaseUrl: String? = null, val releaseError: String? = null, val tagUrl: String? = null,
 ) { val commitUrl get() = "https://github.com/$fullName/commit/$sha" }
 
-enum class Step { INIT, COMPARE, UPLOAD, TREE, COMMIT, BRANCH, RELEASE, NEW_BRANCH, REPO_CREATED }
+enum class Step { INIT, COMPARE, UPLOAD, TREE, COMMIT, BRANCH, RELEASE, TAG, NEW_BRANCH, REPO_CREATED }
 fun interface Progress { fun report(step: Step, percent: Int, detail: String) }
 
 class TagExistsException(val tag: String) : Exception("Tag already exists: $tag")
@@ -89,11 +90,11 @@ class Pusher(private val api: GitHubApi) {
         val add = ArrayList<PlannedFile>(); val mod = ArrayList<PlannedFile>(); val same = ArrayList<PlannedFile>()
         for (f in files) {
             val old = remote?.files?.get(f.path)
-            val p = PlannedFile(f, modeOf(f.entry.unix, old?.second))
+            val p = PlannedFile(f, modeOf(f.unix, old?.second))
             when {
                 mode == Mode.FORCE || old == null -> add.add(p)
                 mode == Mode.ADD -> same.add(p)
-                blobSha(f.entry.bytes()) == old.first && p.mode == old.second -> same.add(p)
+                blobSha(f.bytes()) == old.first && p.mode == old.second -> same.add(p)
                 else -> mod.add(p)
             }
         }
@@ -110,7 +111,7 @@ class Pusher(private val api: GitHubApi) {
     }
 
     fun push(req: PushRequest, files: List<ProjectFile>, progress: Progress): PushResult {
-        require(files.isNotEmpty()) { "The zip has no files to push" }
+        if (files.isEmpty()) return tagOnly(req, progress)
         var owner = req.owner
         var name = req.repo
         if (req.newRepo) {
@@ -121,11 +122,7 @@ class Pusher(private val api: GitHubApi) {
         }
         val full = "$owner/$name"
         val base = "/repos/$full"
-        if (req.release != null && !req.newRepo) {
-            val tag = api.raw("GET", "$base/git/ref/tags/${refPath(req.release.tag)}")
-            if (tag.ok) throw TagExistsException(req.release.tag)
-            if (tag.status != 404 && tag.status != 409) throw ApiException(tag.status, tag.message)
-        }
+        if (req.release != null && !req.newRepo) requireFreeTag(base, req.release.tag)
         var state = resolveBase(base, req.branch, req.mode)
         if (state.empty) {
             progress.report(Step.INIT, 4, "")
@@ -170,6 +167,25 @@ class Pusher(private val api: GitHubApi) {
         return release(full, sha, true, req.release, progress)
     }
 
+    private fun requireFreeTag(base: String, name: String) {
+        val tag = api.raw("GET", "$base/git/ref/tags/${refPath(name)}")
+        if (tag.ok) throw TagExistsException(name)
+        if (tag.status != 404 && tag.status != 409) throw ApiException(tag.status, tag.message)
+    }
+
+    /** No files: tag the current head of the branch. Nothing is committed and no branch is created. */
+    private fun tagOnly(req: PushRequest, progress: Progress): PushResult {
+        val rel = requireNotNull(req.release) { "Nothing to send: add files or a tag" }
+        require(!req.newRepo) { "A new repository has no commit to tag: add files" }
+        val full = "${req.owner}/${req.repo}"
+        val base = "/repos/$full"
+        requireFreeTag(base, rel.tag)
+        val ref = api.raw("GET", "$base/git/ref/heads/${refPath(req.branch)}")
+        if (ref.status == 404 || ref.status == 409) throw ApiException(ref.status, "Branch not found or empty: ${req.branch}")
+        if (!ref.ok) throw ApiException(ref.status, ref.message)
+        return release(full, ref.obj["object"].asJsonObject["sha"].asString, false, rel, progress)
+    }
+
     private fun upload(base: String, files: List<PlannedFile>, progress: Progress) {
         if (files.isEmpty()) return
         val pool = Executors.newFixedThreadPool(4)
@@ -177,10 +193,10 @@ class Pusher(private val api: GitHubApi) {
         try {
             val jobs = files.map { f ->
                 pool.submit {
-                    val content = Base64.getEncoder().encodeToString(f.file.entry.bytes())
+                    val content = Base64.getEncoder().encodeToString(f.file.bytes())
                     f.sha = api.post("$base/git/blobs", mapOf("content" to content, "encoding" to "base64"))["sha"].asString
                     val n = done.incrementAndGet()
-                    progress.report(Step.UPLOAD, 20 + n * 60 / files.size, "$n/${files.size}")
+                    progress.report(Step.UPLOAD, 20 + n * 60 / files.size, "$n/${files.size} · ${f.path}")
                 }
             }
             jobs.forEach { try { it.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e } }
@@ -190,8 +206,12 @@ class Pusher(private val api: GitHubApi) {
     /** A release failure is returned, not thrown: it must never hide a successful push. */
     private fun release(full: String, sha: String, changed: Boolean, rel: Release?, progress: Progress): PushResult {
         if (rel == null) return PushResult(full, sha, changed)
-        progress.report(Step.RELEASE, 98, rel.tag)
+        progress.report(if (rel.page) Step.RELEASE else Step.TAG, 98, rel.tag)
         return try {
+            if (!rel.page) {
+                api.post("/repos/$full/git/refs", mapOf("ref" to "refs/tags/${rel.tag}", "sha" to sha))
+                return PushResult(full, sha, changed, tagUrl = "https://github.com/$full/releases/tag/${refPath(rel.tag)}")
+            }
             val made = api.post(
                 "/repos/$full/releases",
                 mapOf("tag_name" to rel.tag, "target_commitish" to sha, "name" to rel.name, "body" to rel.body, "draft" to rel.draft, "prerelease" to rel.prerelease),

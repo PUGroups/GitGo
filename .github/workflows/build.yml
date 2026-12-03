@@ -25,18 +25,59 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Generate public release keystore
+      # Fixed, deliberately PUBLIC signing key: every build has the same signature, so updates install over the old app.
+      # Anyone can sign with it too: only install APKs downloaded from this repository's own releases.
+      - name: Restore signing keystore
         run: |
-          keytool -genkeypair \
-            -alias gitpusher \
-            -keyalg RSA \
-            -keysize 2048 \
-            -storetype PKCS12 \
-            -keystore "$RUNNER_TEMP/release.p12" \
-            -validity 10000 \
-            -dname "CN=GitPusher, OU=OpenSource, O=GitPusher, L=World, S=State, C=US" \
-            -storepass "android123456" \
-            -keypass "android123456"
+          base64 -d > "$RUNNER_TEMP/release.p12" <<'KEY'
+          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
+          KEY
 
       - name: Build signed APK
         run: gradle :app:assembleRelease --stacktrace
