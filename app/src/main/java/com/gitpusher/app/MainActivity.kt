@@ -16,6 +16,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.delay
 import androidx.compose.ui.res.painterResource
 import java.util.Locale
 import androidx.compose.foundation.background
@@ -99,8 +101,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Screen(vm: MainViewModel) {
     var confirmForce by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val focus = LocalFocusManager.current
+    // Show the progress bar and console when an operation starts, and the result links when it ends.
+    // Not on every log line, so the user can still scroll up while it runs.
+    LaunchedEffect(vm.busy, vm.result) {
+        if (vm.busy || vm.result != null) {
+            focus.clearFocus() // closes the keyboard, which would cover the console
+            delay(250) // lets the new card be measured and the keyboard close
+            scroll.animateScrollTo(scroll.maxValue)
+        }
+    }
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(scroll).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Header(vm)

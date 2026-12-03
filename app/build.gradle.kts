@@ -18,7 +18,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = "3.2.0"
+        versionName = "3.2.1"
         buildConfigField("String", "OAUTH_CLIENT_ID", "\"$oauthClientId\"")
     }
     if (keystorePath != null) {
