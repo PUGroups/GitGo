@@ -125,11 +125,14 @@ private fun Screen(vm: MainViewModel) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { Header(vm) }
         Box(Modifier.weight(1f)) {
             if (!signedIn) Page {
+                SavedSession(vm)
                 ThemePicker(vm)
                 Account(vm)
+                CoffeeButton(vm)
             } else key(tab) { // each tab keeps its own scroll position
                 when (tab) {
                     AppTab.ACCOUNT -> Page {
+                        CoffeeButton(vm)
                         Account(vm)
                         ThemePicker(vm)
                     }
@@ -161,17 +164,18 @@ private fun Screen(vm: MainViewModel) {
             }
         }
     }
-    if (confirmForce) AlertDialog(
-        onDismissRequest = { confirmForce = false },
-        text = { Text(vm.t("الرفع الإجباري سيمسح تاريخ الفرع. متابعة؟", "Force push will erase the branch history. Continue?")) },
-        confirmButton = { TextButton(onClick = { confirmForce = false; vm.push() }) { Text(vm.t("متابعة", "Continue")) } },
-        dismissButton = { TextButton(onClick = { confirmForce = false }) { Text(vm.t("إلغاء", "Cancel")) } },
+    if (confirmForce) AppDialog(
+        icon = R.drawable.gh_alert, tone = Color(0xFFF5A524),
+        title = vm.t("رفع إجباري", "Force push"),
+        message = vm.t("سيمسح هذا تاريخ الفرع ولا يمكن التراجع عنه. متابعة؟", "This erases the branch history and cannot be undone. Continue?"),
+        confirm = vm.t("متابعة", "Continue"), onConfirm = { confirmForce = false; vm.push() },
+        cancel = vm.t("إلغاء", "Cancel"), onDismiss = { confirmForce = false },
     )
     vm.error?.let { message ->
-        AlertDialog(
-            onDismissRequest = { vm.error = null },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { vm.error = null }) { Text(vm.t("حسنًا", "OK")) } },
+        AppDialog(
+            icon = R.drawable.gh_alert, tone = MaterialTheme.colorScheme.error,
+            title = vm.t("تنبيه", "Heads up"), message = message,
+            confirm = vm.t("حسنًا", "OK"), onConfirm = { vm.error = null }, onDismiss = { vm.error = null },
         )
     }
 }
@@ -313,8 +317,6 @@ private fun Account(vm: MainViewModel) {
     } else {
         LoginOption(vm)
         TokenOption(vm)
-        if (vm.signingIn) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else if (vm.hasSavedSession) TextButton(onClick = vm::retrySignIn) { Text(vm.t("إعادة محاولة الجلسة المحفوظة", "Retry saved session")) }
     }
 }
 

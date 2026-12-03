@@ -63,3 +63,16 @@ Push a zipped project to GitHub from your Android phone: smart updates, change p
 [Apache License 2.0](LICENSE): يمكنك استخدام المشروع وتعديله ونشره، بشرط إرفاق الترخيص والإبقاء على حقوق النشر ومحتوى ملف [NOTICE](NOTICE) الذي يذكر المصدر.
 
 GitGo تطبيق مستقل، غير تابع لـ GitHub ولا معتمد منها.
+
+## ☕ اشترِ لي قهوة / Buy me a coffee
+
+| الطريقة | الشبكة | العنوان |
+|---|---|---|
+| RedotPay ID | - | `1835444852` |
+| RedotPay USDT | Tron (TRC20) | `TFnaGWKEeWD4hdv1XdWM3WghK7pAdvQg7h` |
+| RedotPay USDT | Solana | `GmwAUcoYB8QZ14TUx6LaywZ6Z81ZjeZBs9k2VhXqovoU` |
+| Binance UID | - | `842507616` |
+| Binance USDT | TON | `UQA02pjpMsdX6sHBt5XjocTp_EL5Km1V2bKJ-KUD1Rcz-g-J` |
+| Binance USDT | Solana | `6uk8Vx39RK7piSmfuskP7qRQ42LZytoAjfkkDrv747Gp` |
+
+أرسل USDT على الشبكة المذكورة فقط.

@@ -1,0 +1,4 @@
+<!-- GitHub Octicons "alert" (MIT License, github.com/primer/octicons) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="16dp" android:height="16dp" android:viewportWidth="16" android:viewportHeight="16">
+    <path android:fillColor="#FF000000" android:pathData="M6.457 1.047C7.116-0.18700000000000006 8.884-0.18700000000000006 9.543 1.047L15.625 12.425A1.75 1.75 0 0 1 14.082 15H1.918A1.75 1.75 0 0 1 0.375 12.425ZM8.219999999999999 1.754A0.25 0.25 0 0 0 7.7799999999999985 1.754L1.698 13.132A0.25 0.25 0 0 0 1.918 13.5H14.081999999999999A0.25 0.25 0 0 0 14.302 13.132ZM8.749999999999998 5.75V8.25A0.75 0.75 0 0 1 7.249999999999998 8.25V5.75A0.75 0.75 0 0 1 8.749999999999998 5.75ZM9 11A1 1 0 1 1 7 11 1 1 0 0 1 9 11Z" />
+</vector>
