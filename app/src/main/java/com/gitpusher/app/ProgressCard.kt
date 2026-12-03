@@ -106,7 +106,7 @@ private fun LogWindow(vm: MainViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = {
             val text = vm.logs.joinToString("\n") { "${it.time} ${it.text}" }
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("GitGo log", text))
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("GitGoUp log", text))
         }) { Text(vm.t("نسخ السجل", "Copy log")) }
         TextButton(onClick = vm::clearLogs, enabled = !vm.busy) { Text(vm.t("مسح", "Clear")) }
     }

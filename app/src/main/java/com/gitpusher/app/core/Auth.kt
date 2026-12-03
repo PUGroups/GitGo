@@ -17,7 +17,7 @@ sealed class Poll {
 class DeviceAuth(private val transport: Transport, private val clientId: String) {
     private fun form(url: String, fields: Map<String, String>): JsonObject {
         val body = fields.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
-        val res = transport.send("POST", url, mapOf("Accept" to "application/json", "Content-Type" to "application/x-www-form-urlencoded", "User-Agent" to "GitGo"), body)
+        val res = transport.send("POST", url, mapOf("Accept" to "application/json", "Content-Type" to "application/x-www-form-urlencoded", "User-Agent" to "GitGoUp"), body)
         return try { JsonParser.parseString(res.body).asJsonObject } catch (e: Exception) { throw IOException("GitHub HTTP ${res.status}") }
     }
 

@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/logo.png" width="140" alt="GitGo">
+<img src="docs/logo.png" width="140" alt="GitGoUp">
 
-# GitGo
+# GitGoUp
 
 **From ZIP to GitHub, right from your phone.**
 
@@ -14,24 +14,29 @@
 
 No computer and no Git commands: pick your files, choose a repository, and push.
 
-## Features
-- **Smart update:** uploads only new and changed files and keeps history
-- **Add only** or **force push** when needed
-- **Files and folders:** upload them to any path, on their own or with a ZIP
-- **Tags:** send a tag on its own or with files, with or without a Release
-- **Releases:** title, notes, draft and pre-release options
-- **Preview** changes before pushing
-- **Connected repository card**, progress bar and live console
-- Create a new public or private repository
-- **Sign in** through GitHub's own page or with a token
-- **Optional storage access** to pick any folder, including Download
-- Skips `.git`, `node_modules` and other junk files
+## ✨ Features
+- 🔄 **Smart update:** uploads only new and changed files and keeps history
+- ➕ **Add only** or **force push** when needed
+- 📂 **Files and folders:** upload them to any path, on their own or with a ZIP
+- 🔖 **Tags:** send a tag on its own or with files, with or without a Release
+- 🏷️ **Releases:** title, notes, draft and pre-release options
+- 🗂️ **Browse the repository** and pick the destination folder
+- 🖥️ **Actions terminal:** follow workflow runs and job logs, and list releases and tags
+- 🔀 **Pull requests:** list, approve and merge
+- ✏️ **Edit repository details:** About, website and topics
+- ⭐ **Repository stats:** Readme, license, activity, stars, watch and forks
+- 👀 **Preview** changes before pushing
+- 📊 **Connected repository card**, progress bar and live console
+- 📦 Create a new public or private repository
+- 🔐 **Sign in** through GitHub's own page or with a token
+- 💾 **Optional storage access** to pick any folder, including Download
+- 🧹 Skips `.git`, `node_modules` and other junk files
 
-## Setup
+## 🛠️ Setup
 
 ### 1. Create an OAuth App (once)
 1. GitHub > Settings > Developer settings > OAuth Apps > New OAuth App
-2. Name: GitGo. Homepage URL and Callback URL: your repository URL
+2. Name: GitGoUp. Homepage URL and Callback URL: your repository URL
 3. Turn on **Enable Device Flow** and save
 4. Copy the **Client ID** (no Client Secret is needed)
 
@@ -39,16 +44,16 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 Set `OAUTH_CLIENT_ID` in `.github/workflows/build.yml` to your own Client ID.
 
 ### 3. Build
-Push the project to `main`, then download `GitGo-apk` from the Actions tab.
+Push the project to `main`, then download `GitGoUp-apk` from the Actions tab.
 Pushing a tag such as `v1.0.0` attaches the APK to that release.
 
 ### 4. Signing key
 A fixed key is embedded in `.github/workflows/build.yml`, so updates install over the previous version.
-**Warning:** the key is public, so anyone can sign an APK with it. Only install APKs downloaded from this repository's releases.
+⚠️ **Warning:** the key is public, so anyone can sign an APK with it. Only install APKs downloaded from this repository's releases.
 
 Note: pushing files under `.github/workflows` needs a token with the `workflow` scope.
 
-## Buy me a coffee
+## ☕ Buy me a coffee
 
 | Method | Network | Address |
 |---|---|---|
@@ -59,12 +64,12 @@ Note: pushing files under `.github/workflows` needs a token with the `workflow` 
 | Binance USDT | TON | `UQA02pjpMsdX6sHBt5XjocTp_EL5Km1V2bKJ-KUD1Rcz-g-J` |
 | Binance USDT | Solana | `6uk8Vx39RK7piSmfuskP7qRQ42LZytoAjfkkDrv747Gp` |
 
-Send USDT only on the network shown.
+⚠️ Send USDT only on the network shown.
 
-## Credits and license
+## 📄 Credits and license
 
 Licensed under the [Apache License 2.0](LICENSE). You may use, modify and share the project if you include the license, keep the copyright notices and keep the attribution in [NOTICE](NOTICE).
 
 Interface icons: [GitHub Octicons](https://github.com/primer/octicons) (MIT, see `docs/OCTICONS-LICENSE.txt`).
 
-GitGo is an independent app, not affiliated with or endorsed by GitHub.
+GitGoUp is an independent app, not affiliated with or endorsed by GitHub.

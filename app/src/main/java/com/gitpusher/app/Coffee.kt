@@ -102,7 +102,7 @@ private fun CoffeeDialog(vm: MainViewModel, onClose: () -> Unit) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Glyph(R.drawable.ic_cup, coffee, 26.dp)
-                    Text(vm.t("ادعم GitGo", "Support GitGo"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(vm.t("ادعم GitGoUp", "Support GitGoUp"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),

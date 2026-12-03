@@ -32,7 +32,7 @@ class GitHubApi(private val transport: Transport, private val token: String, pri
             val res = try {
                 transport.send(
                     method, "https://api.github.com$path",
-                    mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28", "User-Agent" to "GitGo"),
+                    mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28", "User-Agent" to "GitGoUp"),
                     body?.let { gson.toJson(it) },
                 )
             } catch (e: IOException) {
@@ -47,6 +47,17 @@ class GitHubApi(private val transport: Transport, private val token: String, pri
             val json = try { JsonParser.parseString(res.body) } catch (e: Exception) { JsonNull.INSTANCE }
             return Response(res.status, json, res.headers)
         }
+    }
+
+    /** A plain-text answer such as a job log. The redirect to the log host is followed without the token. */
+    fun text(path: String): String {
+        val res = transport.send(
+            "GET", "https://api.github.com$path",
+            mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json", "X-GitHub-Api-Version" to "2022-11-28", "User-Agent" to "GitGoUp"),
+            null,
+        )
+        if (res.status !in 200..299) throw ApiException(res.status, "HTTP ${res.status}")
+        return res.body
     }
 
     fun call(method: String, path: String, body: Any? = null): JsonElement {

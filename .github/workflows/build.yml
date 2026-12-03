@@ -87,12 +87,12 @@ jobs:
           KEYSTORE_PASSWORD: android123456
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk GitGo.apk
+        run: cp app/build/outputs/apk/release/app-release.apk GitGoUp.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GitGo-apk
-          path: GitGo.apk
+          name: GitGoUp-apk
+          path: GitGoUp.apk
 
       # Runs when a v* tag is pushed: attach the APK to that release (creating it if needed).
       - name: Attach APK to release
@@ -101,4 +101,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" GitGo.apk --clobber
+          gh release upload "$GITHUB_REF_NAME" GitGoUp.apk --clobber

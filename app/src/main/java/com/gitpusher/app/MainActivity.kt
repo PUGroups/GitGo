@@ -108,6 +108,7 @@ private enum class AppTab(@DrawableRes val icon: Int, val ar: String, val en: St
     FILES(R.drawable.gh_file_added, "الملفات", "Files"),
     TAG(R.drawable.gh_tag, "التاغ", "Tag"),
     PUSH(R.drawable.gh_upload, "الرفع", "Push"),
+    ACTIONS(R.drawable.gh_commit, "البناء", "Actions"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,6 +145,7 @@ private fun Screen(vm: MainViewModel) {
                     }
                     AppTab.TAG -> Page { TagCard(vm) }
                     AppTab.PUSH -> PushPage(vm, onOpen = { tab = it }, onForce = { confirmForce = true })
+                    AppTab.ACTIONS -> Page { ActionsScreen(vm) }
                 }
             }
         }
@@ -238,6 +240,9 @@ private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onForce: () ->
             }
         }
         Status(vm)
+        if (vm.result != null) OutlinedButton(onClick = { onOpen(AppTab.ACTIONS) }, modifier = Modifier.fillMaxWidth()) {
+            IconLabel(R.drawable.gh_commit, vm.t("متابعة البناء والإصدارات", "Follow build and releases"))
+        }
     }
 }
 
@@ -367,7 +372,7 @@ private fun TokenOption(vm: MainViewModel) {
             Text(vm.t("دخول بالتوكن", "Connect with token"))
         }
         Text(vm.t("ليس لديك توكن؟ أنشئه ثم انسخه والصقه أعلاه.", "No token yet? Create one, copy it, and paste it above."), color = muted, fontSize = 13.sp)
-        OutlinedButton(onClick = { create("https://github.com/settings/tokens/new?scopes=repo,workflow&description=GitGo") }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { create("https://github.com/settings/tokens/new?scopes=repo,workflow&description=GitGoUp") }, modifier = Modifier.fillMaxWidth()) {
             Text(vm.t("بناء توكن كلاسيك", "Create classic token"))
         }
         OutlinedButton(onClick = { create("https://github.com/settings/personal-access-tokens/new") }, modifier = Modifier.fillMaxWidth()) {
@@ -414,7 +419,13 @@ private fun Repository(vm: MainViewModel) {
     var search by remember { mutableStateOf("") }
     Section(vm.t("المستودع", "Repository"), R.drawable.gh_repo) {
         Field("owner/name", vm.repo, vm::editRepo)
-        if (!vm.newRepo) vm.repoInfo?.let { ConnectedRepo(vm, it) }
+        if (!vm.newRepo) vm.repoInfo?.let { ConnectedRepo(vm, it); RepoStats(vm, it.fullName) }
+        var browsingRepo by remember { mutableStateOf(false) }
+        if (!vm.newRepo && vm.repo.isNotBlank()) OutlinedButton(onClick = { browsingRepo = true }, modifier = Modifier.fillMaxWidth()) {
+            IconLabel(R.drawable.gh_folder, vm.t("تصفح ملفات المستودع", "Browse repository files"))
+        }
+        if (browsingRepo) RepoBrowser(vm) { browsingRepo = false }
+        if (!vm.newRepo && vm.repo.isNotBlank()) ManageButtons(vm)
         Expander(
             R.drawable.gh_repo,
             vm.t("مستودعاتي", "My repositories"),
@@ -545,8 +556,13 @@ private fun ExtraFiles(vm: MainViewModel) {
         }
         StorageStatus(vm, storage)
         if (vm.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Field(vm.t("المجلد الوجهة في المستودع (اختياري)", "Destination folder in repository (optional)"), vm.addedFolder, vm::editFolder)
+        var browsingRepo by remember { mutableStateOf(false) }
+        TextButton(onClick = { browsingRepo = true }, enabled = vm.repo.isNotBlank() && !vm.newRepo) {
+            IconLabel(R.drawable.gh_repo, vm.t("تصفح المستودع واختيار المجلد", "Browse repository and pick folder"))
+        }
+        if (browsingRepo) RepoBrowser(vm) { browsingRepo = false }
         if (vm.added.isNotEmpty()) {
-            Field(vm.t("المجلد الوجهة في المستودع (اختياري)", "Destination folder in repository (optional)"), vm.addedFolder, vm::editFolder)
             // One row per added folder, then one per single file.
             val (inFolders, single) = vm.added.partition { '/' in it.name }
             inFolders.groupBy { it.name.substringBefore('/') }.forEach { (folder, files) ->

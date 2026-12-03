@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.URLEncoder
 import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -32,6 +33,8 @@ class RepoInfo(
 )
 
 class AddedFile(val name: String, val data: ByteArray)
+
+class RepoEntry(val name: String, val path: String, val isFolder: Boolean, val size: Long)
 
 enum class LogKind { INFO, SUCCESS, ERROR }
 class LogLine(val time: String, val text: String, val kind: LogKind)
@@ -83,7 +86,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var branchTouched = prefs.contains("branch")
     var newRepo by mutableStateOf(false)
     var privateRepo by mutableStateOf(true)
-    var message by mutableStateOf("Update via GitGo " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
+    var message by mutableStateOf("Update via GitGoUp " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
     var authorName by mutableStateOf(prefs.getString("an", "").orEmpty())
     var authorEmail by mutableStateOf(prefs.getString("am", "").orEmpty())
 
@@ -313,6 +316,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** One directory of the connected repository on the chosen branch: folders first. */
+    suspend fun listRepo(path: String): List<RepoEntry> {
+        val value = token ?: throw IOException(t("سجل الدخول أولًا", "Sign in first"))
+        val target = parseRepo(repo, login.orEmpty()) ?: throw IOException(t("أدخل المستودع بصيغة owner/name", "Enter the repository as owner/name"))
+        fun encode(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+        val folder = path.split('/').filter { it.isNotEmpty() }.joinToString("/") { encode(it) }
+        val url = "/repos/${target.first}/${target.second}/contents/$folder?ref=${encode(branch.trim().ifEmpty { "main" })}"
+        val response = io { GitHubApi(transport, value).raw("GET", url) }
+        if (response.status == 404) throw IOException(t("غير موجود: تأكد من المستودع والفرع، وقد يكون المستودع فارغًا", "Not found: check the repository and branch, or it may be empty"))
+        if (!response.ok) throw ApiException(response.status, response.message)
+        if (!response.json.isJsonArray) throw IOException(t("هذا ليس مجلدًا", "This is not a folder"))
+        return response.json.asJsonArray.map { it.asJsonObject }.map {
+            RepoEntry(it["name"].asString, it["path"].asString, it["type"].asString == "dir", it["size"].asLong)
+        }.sortedWith(compareBy({ !it.isFolder }, { it.name.lowercase() }))
+    }
+
+    /** Runs [block] on a background thread with the API and the path of the connected repository. */
+    suspend fun <T> withRepo(block: (GitHubApi, String) -> T): T {
+        val value = token ?: throw IOException(t("سجل الدخول أولًا", "Sign in first"))
+        val target = parseRepo(repo, login.orEmpty()) ?: throw IOException(t("أدخل المستودع بصيغة owner/name", "Enter the repository as owner/name"))
+        return io { block(GitHubApi(transport, value), "/repos/${target.first}/${target.second}") }
+    }
+
+    fun reloadRepoInfo() = refreshRepoInfo()
+
     fun addFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         addAll {
@@ -437,7 +465,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             release = Release(v, releaseName.trim().ifEmpty { v }, releaseBody, draft, prerelease, page = makeRelease)
         }
         return PushRequest(
-            target.first, target.second, branch.trim().ifEmpty { "main" }, message.trim().ifEmpty { "Update via GitGo" }, mode,
+            target.first, target.second, branch.trim().ifEmpty { "main" }, message.trim().ifEmpty { "Update via GitGoUp" }, mode,
             deleteMissing && hasZip, newRepo, privateRepo, if (an.isEmpty()) null else Author(an, am), release,
         )
     }
