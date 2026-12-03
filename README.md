@@ -26,6 +26,10 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 - ✏️ **Edit repository details:** About, website and topics
 - ⭐ **Repository stats:** Readme, license, activity, stars, watch and forks
 - ⬇️ **Download build artifacts**, delete workflow runs and tags
+- 🔁 **Re-run builds** and edit release titles and notes
+- 🔔 **Build notifications** when GitHub Actions finishes
+- ⭐ **Favorite repositories** for one-tap switching
+- 🔍 **File diff** for modified files before pushing
 - 👀 **Preview** changes before pushing
 - 📊 **Connected repository card**, progress bar and live console
 - 📦 Create a new public or private repository

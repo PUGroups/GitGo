@@ -341,6 +341,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return io { block(GitHubApi(transport, value), "/repos/${target.first}/${target.second}") }
     }
 
+    val favorites = mutableStateListOf<String>().apply {
+        addAll(prefs.getString("favorites", "").orEmpty().split('\n').filter { it.isNotBlank() })
+    }
+    fun toggleFavorite(name: String) {
+        if (!favorites.remove(name)) favorites.add(name)
+        prefs.edit().putString("favorites", favorites.joinToString("\n")).apply()
+    }
+
     fun reloadRepoInfo() = refreshRepoInfo()
 
     /** The short-lived download address of a build artifact. The token goes to api.github.com only. */
@@ -510,6 +518,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         result = done; percent = 100
+        if (done.changed || done.tagUrl != null || done.releaseUrl != null) BuildWatch.watch(getApplication(), done.fullName, sha = done.sha)
         status = if (done.releaseError != null) t("فشل إرسال التاغ أو الإصدار", "Tag or release failed") else t("تم", "Done")
         if (!done.changed && files.isNotEmpty()) log(t("لم تتغير أي ملفات", "No file changes"))
         else if (done.changed) log("commit ${done.sha.take(7)}", LogKind.SUCCESS)

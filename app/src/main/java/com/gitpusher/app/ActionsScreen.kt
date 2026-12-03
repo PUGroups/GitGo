@@ -36,7 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private class Line(val text: String, val color: Color)
-private class ReleaseItem(val title: String, val tag: String, val url: String, val label: String, val assets: List<Pair<String, String>>)
+private class ReleaseItem(val id: Long, val body: String, val title: String, val tag: String, val url: String, val label: String, val assets: List<Pair<String, String>>)
 private class RunItem(val id: Long, val number: String, val name: String, val title: String, val branch: String, val mark: String, val color: Color, val done: Boolean)
 private class Artifact(val id: Long, val name: String, val size: Long, val expired: Boolean)
 private class Snapshot(val runs: List<RunItem>, val lines: List<Line>, val running: Boolean, val releases: List<ReleaseItem>, val tags: List<String>)
@@ -98,7 +98,7 @@ private suspend fun load(vm: MainViewModel): Snapshot = vm.withRepo { api, base 
     }
     val releases = api.call("GET", "$base/releases?per_page=10").asJsonArray.map { it.asJsonObject }.map { r ->
         ReleaseItem(
-            r.text("name").ifEmpty { r.text("tag_name") }, r.text("tag_name"), r.text("html_url"),
+            r["id"].asLong, r.text("body"), r.text("name").ifEmpty { r.text("tag_name") }, r.text("tag_name"), r.text("html_url"),
             when { r.get("draft").asBoolean -> "Draft"; r.get("prerelease").asBoolean -> "Pre-release"; else -> "Release" },
             r["assets"].asJsonArray.map { it.asJsonObject }.map { it.text("name") to it.text("browser_download_url") },
         )
@@ -127,6 +127,8 @@ fun ActionsScreen(vm: MainViewModel) {
     var loading by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
     var logOf by remember(vm.repo) { mutableStateOf<RunItem?>(null) }
+    var editing by remember(vm.repo) { mutableStateOf<ReleaseItem?>(null) }
+    var rerunning by remember { mutableStateOf(false) }
     var deletion by remember { mutableStateOf<Deletion?>(null) }
     // Artifacts of the runs the user opened.
     val artifacts = remember(vm.repo) { mutableStateMapOf<Long, List<Artifact>>() }
@@ -210,6 +212,24 @@ fun ActionsScreen(vm: MainViewModel) {
                     )
                 }
             }
+            OutlinedButton(
+                onClick = {
+                    rerunning = true
+                    act {
+                        try {
+                            vm.withRepo { api, base -> api.call("POST", "$base/actions/runs/${run.id}/rerun") }
+                            BuildWatch.watch(context, vm.repo.trim().removePrefix("https://github.com/").removeSuffix(".git"), run = run.id)
+                            artifacts.remove(run.id)
+                            Toast.makeText(context, vm.t("بدأت إعادة البناء", "Rebuild started"), Toast.LENGTH_SHORT).show()
+                            delay(2000) // GitHub needs a moment to show the run as queued
+                            attempt++
+                        } finally {
+                            rerunning = false
+                        }
+                    }
+                },
+                enabled = run.done && !rerunning, modifier = Modifier.fillMaxWidth(),
+            ) { IconLabel(R.drawable.gh_sync, vm.t("إعادة البناء", "Re-run build")) }
             artifacts[run.id]?.let { list ->
                 if (list.isEmpty()) Text(vm.t("لا توجد مخرجات", "No artifacts"), color = muted, fontSize = 12.sp)
                 list.forEach { item ->
@@ -231,6 +251,10 @@ fun ActionsScreen(vm: MainViewModel) {
         ItemCard {
             TextButton(onClick = { uri.openUri(release.url) }) { IconLabel(R.drawable.gh_tag, release.title) }
             Text("${release.label} · ${release.tag}", color = muted, fontSize = 12.sp)
+            if (release.body.isNotBlank()) Text(release.body, fontSize = 12.sp, maxLines = 4)
+            FilledTonalButton(onClick = { editing = release }, modifier = Modifier.fillMaxWidth()) {
+                Text(vm.t("تعديل العنوان والوصف", "Edit title and notes"))
+            }
             release.assets.forEach { (name, url) ->
                 OutlinedButton(onClick = { uri.openUri(url) }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_file, name) }
             }
@@ -260,6 +284,7 @@ fun ActionsScreen(vm: MainViewModel) {
     }
 
     logOf?.let { run -> LogDialog(vm, run) { logOf = null } }
+    editing?.let { release -> EditReleaseDialog(vm, release, onSaved = { editing = null; attempt++ }) { editing = null } }
 
     deletion?.let { target ->
         AppDialog(
@@ -346,5 +371,41 @@ private fun LogDialog(vm: MainViewModel, run: RunItem, onClose: () -> Unit) {
             }
             TextButton(onClick = onClose) { Text(vm.t("إغلاق", "Close")) }
         }
+    }
+}
+
+@Composable
+private fun EditReleaseDialog(vm: MainViewModel, release: ReleaseItem, onSaved: () -> Unit, onClose: () -> Unit) {
+    var title by remember(release.id) { mutableStateOf(release.title) }
+    var notes by remember(release.id) { mutableStateOf(release.body) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Sheet(vm.t("تعديل الإصدار", "Edit release") + " \u2066${release.tag}\u2069", onClose, vm.t("إلغاء", "Cancel")) {
+        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text(vm.t("العنوان", "Title")) }, singleLine = true)
+        OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text(vm.t("الوصف", "Notes")) }, minLines = 6)
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(
+            onClick = {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        vm.withRepo { api, base ->
+                            api.call("PATCH", "$base/releases/${release.id}", mapOf("name" to title.trim(), "body" to notes))
+                        }
+                        onSaved()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = e.message
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            enabled = !busy, modifier = Modifier.fillMaxWidth(),
+        ) { Text(vm.t("حفظ", "Save")) }
     }
 }

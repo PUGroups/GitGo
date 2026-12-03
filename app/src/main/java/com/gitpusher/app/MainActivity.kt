@@ -51,7 +51,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.Manifest
+import android.os.Build
 import com.gitpusher.app.core.Mode
+import com.gitpusher.app.core.PlannedFile
 
 private val darkColors = darkColorScheme(
     primary = Color(0xFF5AAEFF), onPrimary = Color(0xFF06142E), background = Color(0xFF1B2028), onBackground = Color(0xFFF2F6FF),
@@ -106,7 +109,6 @@ private enum class AppTab(@DrawableRes val icon: Int, val ar: String, val en: St
     ACCOUNT(R.drawable.gh_person, "الحساب", "Account"),
     REPO(R.drawable.gh_repo, "المستودع", "Repo"),
     FILES(R.drawable.gh_file_added, "الملفات", "Files"),
-    TAG(R.drawable.gh_tag, "التاغ", "Tag"),
     PUSH(R.drawable.gh_upload, "الرفع", "Push"),
     ACTIONS(R.drawable.gh_commit, "البناء", "Actions"),
 }
@@ -143,7 +145,6 @@ private fun Screen(vm: MainViewModel) {
                         ExtraFiles(vm)
                         if (vm.hasFiles) Method(vm)
                     }
-                    AppTab.TAG -> Page { TagCard(vm) }
                     AppTab.PUSH -> PushPage(vm, onOpen = { tab = it }, onForce = { confirmForce = true })
                     AppTab.ACTIONS -> Page { ActionsScreen(vm) }
                 }
@@ -153,8 +154,7 @@ private fun Screen(vm: MainViewModel) {
             AppTab.values().forEach { item ->
                 val badge = when (item) {
                     AppTab.FILES -> ((vm.fileList?.files?.size ?: 0) + vm.added.size).takeIf { it > 0 }?.let { if (it > 999) "999+" else "$it" }
-                    AppTab.TAG -> if (vm.sendTag) "1" else null
-                    AppTab.PUSH -> if (vm.busy) "…" else null
+                    AppTab.PUSH -> if (vm.busy) "…" else if (vm.sendTag) "1" else null
                     else -> null
                 }
                 NavigationBarItem(
@@ -212,7 +212,6 @@ private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onForce: () ->
                 R.drawable.gh_file,
                 if (!vm.hasFiles) vm.t("بلا ملفات", "No files") else vm.t("ZIP: $zip · مضافة: ${vm.added.size}", "ZIP: $zip · added: ${vm.added.size}"),
             ) { onOpen(AppTab.FILES) }
-            SummaryRow(R.drawable.gh_tag, if (vm.sendTag) vm.tag.ifBlank { vm.t("اكتب اسم التاغ", "Enter the tag name") } else vm.t("بلا تاغ", "No tag")) { onOpen(AppTab.TAG) }
             if (vm.hasFiles) SummaryRow(
                 R.drawable.gh_commit,
                 when (vm.mode) {
@@ -221,6 +220,12 @@ private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onForce: () ->
                     Mode.FORCE -> vm.t("رفع إجباري", "Force push")
                 },
             ) { onOpen(AppTab.FILES) }
+        }
+        TagCard(vm)
+        // Ask once for notifications, so the end of the build can be reported.
+        val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        LaunchedEffect(vm.busy) {
+            if (vm.busy && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val ready = !vm.busy && !vm.reading && (vm.hasFiles || vm.sendTag)
@@ -418,6 +423,7 @@ private fun Repository(vm: MainViewModel) {
     var showRepos by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     Section(vm.t("المستودع", "Repository"), R.drawable.gh_repo) {
+        Favorites(vm)
         Field("owner/name", vm.repo, vm::editRepo)
         if (!vm.newRepo) vm.repoInfo?.let { RepoStats(vm, it) }
         var browsingRepo by remember { mutableStateOf(false) }
@@ -600,7 +606,16 @@ private fun Status(vm: MainViewModel) {
     vm.plan?.let { plan ->
         Section(vm.t("المعاينة", "Preview"), R.drawable.gh_eye) {
             Text(vm.t("جديد ${plan.add.size} · معدَّل ${plan.modified.size} · محذوف ${plan.delete.size} · مطابق ${plan.same.size}", "added ${plan.add.size} · modified ${plan.modified.size} · removed ${plan.delete.size} · unchanged ${plan.same.size}"))
-            Code(plan.add.take(80).map { "+ ${it.path}" } + plan.modified.take(80).map { "~ ${it.path}" } + plan.delete.take(80).map { "- $it" })
+            var diffOf by remember(plan) { mutableStateOf<PlannedFile?>(null) }
+            if (plan.modified.isNotEmpty()) Text(vm.t("اضغط ملفًا معدلًا لرؤية الفرق:", "Tap a modified file to see its diff:"), color = muted, fontSize = 12.sp)
+            plan.modified.take(80).forEach { file ->
+                Row(Modifier.fillMaxWidth().clickable { diffOf = file }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(R.drawable.gh_file, tint = accent)
+                    Text("\u2066${file.path}\u2069", Modifier.padding(horizontal = 10.dp), fontSize = 13.sp)
+                }
+            }
+            diffOf?.let { DiffDialog(vm, it) { diffOf = null } }
+            Code(plan.add.take(80).map { "+ ${it.path}" } + plan.delete.take(80).map { "- $it" })
         }
     }
     if (vm.busy || vm.logs.isNotEmpty()) ProgressCard(vm)
