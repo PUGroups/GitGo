@@ -8,6 +8,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,52 +102,64 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class AppTab(@DrawableRes val icon: Int, val ar: String, val en: String) {
+    ACCOUNT(R.drawable.gh_person, "الحساب", "Account"),
+    REPO(R.drawable.gh_repo, "المستودع", "Repo"),
+    FILES(R.drawable.gh_file_added, "الملفات", "Files"),
+    TAG(R.drawable.gh_tag, "التاغ", "Tag"),
+    PUSH(R.drawable.gh_upload, "الرفع", "Push"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Screen(vm: MainViewModel) {
     var confirmForce by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
+    var tab by rememberSaveable { mutableStateOf(AppTab.REPO) }
+    val signedIn = vm.login != null
+    // The bar is hidden while typing, so it does not take space above the keyboard.
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val focus = LocalFocusManager.current
-    // Show the progress bar and console when an operation starts, and the result links when it ends.
-    // Not on every log line, so the user can still scroll up while it runs.
-    LaunchedEffect(vm.busy, vm.result) {
-        if (vm.busy || vm.result != null) {
-            focus.clearFocus() // closes the keyboard, which would cover the console
-            delay(250) // lets the new card be measured and the keyboard close
-            scroll.animateScrollTo(scroll.maxValue)
-        }
-    }
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(scroll).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Header(vm)
-        ThemePicker(vm)
-        Account(vm)
-        if (vm.login != null) {
-            Repository(vm)
-            ZipFile(vm)
-            ExtraFiles(vm)
-            if (vm.hasFiles) Method(vm)
-            TagCard(vm)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val ready = !vm.busy && !vm.reading && (vm.hasFiles || vm.sendTag)
-                OutlinedButton(
-                    onClick = vm::preview, enabled = ready && vm.hasFiles && vm.mode != Mode.FORCE,
-                    modifier = Modifier.weight(1f).height(52.dp),
-                ) { IconLabel(R.drawable.gh_eye, vm.t("معاينة", "Preview")) }
-                Button(
-                    onClick = { if (vm.hasZip && vm.mode == Mode.FORCE) confirmForce = true else vm.push() },
-                    enabled = ready, modifier = Modifier.weight(2f).height(52.dp),
-                ) {
-                    when {
-                        !vm.hasFiles && vm.sendTag -> IconLabel(R.drawable.gh_tag, vm.t("أرسل التاغ فقط", "Send tag only"))
-                        vm.sendTag -> IconLabel(R.drawable.gh_upload, vm.t("ارفع الملفات + التاغ", "Push files + tag"))
-                        else -> IconLabel(R.drawable.gh_upload, vm.t("ارفع الملفات", "Push files"))
+    BackHandler(enabled = signedIn && tab != AppTab.REPO) { tab = AppTab.REPO }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { Header(vm) }
+        Box(Modifier.weight(1f)) {
+            if (!signedIn) Page {
+                ThemePicker(vm)
+                Account(vm)
+            } else key(tab) { // each tab keeps its own scroll position
+                when (tab) {
+                    AppTab.ACCOUNT -> Page {
+                        Account(vm)
+                        ThemePicker(vm)
                     }
+                    AppTab.REPO -> Page { Repository(vm) }
+                    AppTab.FILES -> Page {
+                        ZipFile(vm)
+                        ExtraFiles(vm)
+                        if (vm.hasFiles) Method(vm)
+                    }
+                    AppTab.TAG -> Page { TagCard(vm) }
+                    AppTab.PUSH -> PushPage(vm, onOpen = { tab = it }, onForce = { confirmForce = true })
                 }
             }
         }
-        Status(vm)
+        if (signedIn && !typing) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, windowInsets = WindowInsets(0, 0, 0, 0)) {
+            AppTab.values().forEach { item ->
+                val badge = when (item) {
+                    AppTab.FILES -> ((vm.fileList?.files?.size ?: 0) + vm.added.size).takeIf { it > 0 }?.let { if (it > 999) "999+" else "$it" }
+                    AppTab.TAG -> if (vm.sendTag) "✓" else null
+                    AppTab.PUSH -> if (vm.busy) "…" else null
+                    else -> null
+                }
+                NavigationBarItem(
+                    selected = tab == item,
+                    onClick = { focus.clearFocus(); tab = item },
+                    icon = { BadgedBox(badge = { if (badge != null) Badge { Text(badge) } }) { Glyph(item.icon, size = 22.dp) } },
+                    label = { Text(vm.t(item.ar, item.en), maxLines = 1, fontSize = 11.sp) },
+                )
+            }
+        }
     }
     if (confirmForce) AlertDialog(
         onDismissRequest = { confirmForce = false },
@@ -157,6 +173,76 @@ private fun Screen(vm: MainViewModel) {
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { vm.error = null }) { Text(vm.t("حسنًا", "OK")) } },
         )
+    }
+}
+
+@Composable
+private fun Page(scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp), content = content,
+    )
+}
+
+@Composable
+private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onForce: () -> Unit) {
+    val scroll = rememberScrollState()
+    val focus = LocalFocusManager.current
+    // Show the progress bar and console when an operation starts, and the result links when it ends.
+    // Not on every log line, so the user can still scroll up while it runs.
+    LaunchedEffect(vm.busy, vm.result) {
+        if (vm.busy || vm.result != null) {
+            focus.clearFocus()
+            delay(250) // lets the new card be measured
+            scroll.animateScrollTo(scroll.maxValue)
+        }
+    }
+    Page(scroll) {
+        Section(vm.t("جاهز للإرسال", "Ready to send"), R.drawable.gh_upload) {
+            SummaryRow(R.drawable.gh_repo, vm.repo.ifBlank { vm.t("اختر مستودعًا", "Choose a repository") }) { onOpen(AppTab.REPO) }
+            SummaryRow(R.drawable.gh_branch, vm.branch.ifBlank { "main" }) { onOpen(AppTab.REPO) }
+            val zip = vm.fileList?.files?.size ?: 0
+            SummaryRow(
+                R.drawable.gh_file,
+                if (!vm.hasFiles) vm.t("بلا ملفات", "No files") else vm.t("ZIP: $zip · مضافة: ${vm.added.size}", "ZIP: $zip · added: ${vm.added.size}"),
+            ) { onOpen(AppTab.FILES) }
+            SummaryRow(R.drawable.gh_tag, if (vm.sendTag) vm.tag.ifBlank { vm.t("اكتب اسم التاغ", "Enter the tag name") } else vm.t("بلا تاغ", "No tag")) { onOpen(AppTab.TAG) }
+            if (vm.hasFiles) SummaryRow(
+                R.drawable.gh_commit,
+                when (vm.mode) {
+                    Mode.UPDATE -> vm.t("تحديث ذكي", "Smart update") + if (vm.deleteMissing && vm.hasZip) vm.t(" · مع حذف المفقود", " · deletes missing") else ""
+                    Mode.ADD -> vm.t("إضافة ملفات جديدة", "Add new files only")
+                    Mode.FORCE -> vm.t("رفع إجباري", "Force push")
+                },
+            ) { onOpen(AppTab.FILES) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val ready = !vm.busy && !vm.reading && (vm.hasFiles || vm.sendTag)
+            OutlinedButton(
+                onClick = vm::preview, enabled = ready && vm.hasFiles && vm.mode != Mode.FORCE,
+                modifier = Modifier.weight(1f).height(52.dp),
+            ) { IconLabel(R.drawable.gh_eye, vm.t("معاينة", "Preview")) }
+            Button(
+                onClick = { if (vm.hasZip && vm.mode == Mode.FORCE) onForce() else vm.push() },
+                enabled = ready, modifier = Modifier.weight(2f).height(52.dp),
+            ) {
+                when {
+                    !vm.hasFiles && vm.sendTag -> IconLabel(R.drawable.gh_tag, vm.t("أرسل التاغ فقط", "Send tag only"))
+                    vm.sendTag -> IconLabel(R.drawable.gh_upload, vm.t("ارفع الملفات + التاغ", "Push files + tag"))
+                    else -> IconLabel(R.drawable.gh_upload, vm.t("ارفع الملفات", "Push files"))
+                }
+            }
+        }
+        Status(vm)
+    }
+}
+
+/** One line of the summary; tapping it opens the tab where it is edited. */
+@Composable
+private fun SummaryRow(@DrawableRes icon: Int, text: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(icon, tint = accent)
+        Text(text, Modifier.padding(horizontal = 10.dp))
     }
 }
 
