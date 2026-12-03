@@ -30,6 +30,8 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 - 🔔 **Build notifications** when GitHub Actions finishes
 - ⭐ **Favorite repositories** for one-tap switching
 - 🔍 **File diff** for modified files before pushing
+- 📥 **Choose a download folder** for build artifacts and release files
+- ⏯️ **Download manager:** progress in the header and notifications, stop, retry and open
 - 👀 **Preview** changes before pushing
 - 📊 **Connected repository card**, progress bar and live console
 - 📦 Create a new public or private repository

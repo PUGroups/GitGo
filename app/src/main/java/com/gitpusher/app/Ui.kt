@@ -63,6 +63,7 @@ fun Header(vm: MainViewModel) {
             Text(stringResource(R.string.app_name), fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Text(vm.t("ارفع مشروعك إلى GitHub", "Push your project to GitHub"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         }
+        DownloadsButton(vm)
         TextButton(onClick = vm::toggleLanguage) { Text(if (vm.arabic) "EN" else "AR") }
     }
 }

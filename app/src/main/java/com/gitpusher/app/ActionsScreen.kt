@@ -1,14 +1,13 @@
 package com.gitpusher.app
 
-import android.app.DownloadManager
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.lazy.items
@@ -36,7 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private class Line(val text: String, val color: Color)
-private class ReleaseItem(val id: Long, val body: String, val title: String, val tag: String, val url: String, val label: String, val assets: List<Pair<String, String>>)
+private class ReleaseItem(val id: Long, val body: String, val title: String, val tag: String, val url: String, val label: String, val assets: List<Pair<String, Long>>)
 private class RunItem(val id: Long, val number: String, val name: String, val title: String, val branch: String, val mark: String, val color: Color, val done: Boolean)
 private class Artifact(val id: Long, val name: String, val size: Long, val expired: Boolean)
 private class Snapshot(val runs: List<RunItem>, val lines: List<Line>, val running: Boolean, val releases: List<ReleaseItem>, val tags: List<String>)
@@ -100,24 +99,32 @@ private suspend fun load(vm: MainViewModel): Snapshot = vm.withRepo { api, base 
         ReleaseItem(
             r["id"].asLong, r.text("body"), r.text("name").ifEmpty { r.text("tag_name") }, r.text("tag_name"), r.text("html_url"),
             when { r.get("draft").asBoolean -> "Draft"; r.get("prerelease").asBoolean -> "Pre-release"; else -> "Release" },
-            r["assets"].asJsonArray.map { it.asJsonObject }.map { it.text("name") to it.text("browser_download_url") },
+            r["assets"].asJsonArray.map { it.asJsonObject }.map { it.text("name") to it["id"].asLong },
         )
     }
     val tags = api.call("GET", "$base/tags?per_page=30").asJsonArray.map { it.asJsonObject.text("name") }
     Snapshot(items, lines, running, releases, tags)
 }
 
-private fun download(context: Context, url: String, name: String) {
-    val file = name.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".zip"
-    // Android 10+ can save to Download without a permission; older versions use the browser.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        context.getSystemService(DownloadManager::class.java).enqueue(
-            DownloadManager.Request(Uri.parse(url)).setTitle(file)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file),
-        )
-        Toast.makeText(context, "Download: $file", Toast.LENGTH_SHORT).show()
-    } else context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+/** The saved download folder, the permission it needs, and the progress of the current download. */
+@Composable
+private fun DownloadCard(vm: MainViewModel, storage: StorageAccess) {
+    var browsing by remember { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    ItemCard {
+        Text(vm.t("مكان التنزيل", "Download folder"), fontWeight = FontWeight.Bold)
+        Text("\u2066${vm.downloadDir}\u2069", color = muted, fontSize = 12.sp)
+        FilledTonalButton(onClick = { if (storage.granted) browsing = true else storage.request() }, modifier = Modifier.fillMaxWidth()) {
+            IconLabel(
+                if (storage.granted) R.drawable.gh_folder else R.drawable.gh_key,
+                if (storage.granted) vm.t("تغيير المجلد", "Change folder") else vm.t("طلب إذن التخزين", "Allow storage access"),
+            )
+        }
+    }
+    if (browsing) FolderBrowser(vm, onDismiss = { browsing = false }, confirm = vm.t("حفظ هنا", "Save here")) {
+        browsing = false
+        vm.changeDownloadDir(it)
+    }
 }
 
 @Composable
@@ -135,6 +142,17 @@ fun ActionsScreen(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val uri = LocalUriHandler.current
+    val storage = rememberStorageAccess()
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // Starts a download, or asks for the storage permission first.
+    fun save(name: String, path: String, accept: String) {
+        if (!storage.granted) { storage.request(); return }
+        if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val address = vm.link(path, accept) ?: return
+        val started = Downloads.start(context, name, vm.downloadDir, address)
+        val message = if (started) vm.t("بدأ التنزيل", "Download started") else vm.t("انتظر انتهاء التنزيل الحالي", "Wait for the current download")
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
 
     fun act(block: suspend () -> Unit) {
         scope.launch {
@@ -170,6 +188,7 @@ fun ActionsScreen(vm: MainViewModel) {
     Button(onClick = { attempt++ }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
         IconLabel(R.drawable.gh_sync, vm.t("تحديث", "Refresh"))
     }
+    DownloadCard(vm, storage)
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     error?.let { Text(it, color = danger) }
 
@@ -234,7 +253,7 @@ fun ActionsScreen(vm: MainViewModel) {
                 if (list.isEmpty()) Text(vm.t("لا توجد مخرجات", "No artifacts"), color = muted, fontSize = 12.sp)
                 list.forEach { item ->
                     OutlinedButton(
-                        onClick = { act { download(context, vm.artifactUrl(item.id), item.name) } },
+                        onClick = { save("${item.name}.zip", "actions/artifacts/${item.id}/zip", "application/vnd.github+json") },
                         enabled = !item.expired, modifier = Modifier.fillMaxWidth(),
                     ) {
                         val size = if (item.size < 1048576) "${item.size / 1024} KB" else "${item.size / 1048576} MB"
@@ -255,8 +274,8 @@ fun ActionsScreen(vm: MainViewModel) {
             FilledTonalButton(onClick = { editing = release }, modifier = Modifier.fillMaxWidth()) {
                 Text(vm.t("تعديل العنوان والوصف", "Edit title and notes"))
             }
-            release.assets.forEach { (name, url) ->
-                OutlinedButton(onClick = { uri.openUri(url) }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_file, name) }
+            release.assets.forEach { (name, id) ->
+                OutlinedButton(onClick = { save(name, "releases/assets/$id", "application/octet-stream") }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_file, name) }
             }
         }
     }

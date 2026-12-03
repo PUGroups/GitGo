@@ -28,7 +28,7 @@ class StorageAccess(val granted: Boolean, val request: () -> Unit)
 
 private fun hasStorageAccess(context: Context) =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
-    else context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    else context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
 /** Android 11+ grants this on a settings screen; older versions show a normal permission dialog. */
 @Composable
@@ -45,7 +45,7 @@ fun rememberStorageAccess(): StorageAccess {
                 // Some devices only offer the list of all apps.
                 try { settings.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (e2: ActivityNotFoundException) { }
             }
-        } else dialog.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else dialog.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 }
 
@@ -60,7 +60,7 @@ fun StorageStatus(vm: MainViewModel, storage: StorageAccess) {
 }
 
 @Composable
-fun FolderBrowser(vm: MainViewModel, onDismiss: () -> Unit, onPick: (File) -> Unit) {
+fun FolderBrowser(vm: MainViewModel, onDismiss: () -> Unit, confirm: String? = null, onPick: (File) -> Unit) {
     val root = remember { Environment.getExternalStorageDirectory() }
     var folder by remember { mutableStateOf(root) }
     val children = remember(folder) {
@@ -84,7 +84,7 @@ fun FolderBrowser(vm: MainViewModel, onDismiss: () -> Unit, onPick: (File) -> Un
             }
         },
         // The whole storage root cannot be picked, only a folder inside it.
-        confirmButton = { TextButton(onClick = { onPick(folder) }, enabled = folder != root) { Text(vm.t("أضف هذا المجلد", "Add this folder")) } },
+        confirmButton = { TextButton(onClick = { onPick(folder) }, enabled = folder != root) { Text(confirm ?: vm.t("أضف هذا المجلد", "Add this folder")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(vm.t("إلغاء", "Cancel")) } },
     )
 }

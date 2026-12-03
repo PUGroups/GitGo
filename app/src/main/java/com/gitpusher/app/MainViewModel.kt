@@ -2,6 +2,7 @@ package com.gitpusher.app
 
 import android.app.Application
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
@@ -349,18 +350,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("favorites", favorites.joinToString("\n")).apply()
     }
 
+    /** Where artifacts and release files are saved; the user's choice is remembered. */
+    var downloadDir by mutableStateOf(
+        prefs.getString("download_dir", null) ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+    )
+        private set
+    fun changeDownloadDir(folder: File) {
+        downloadDir = folder.absolutePath
+        prefs.edit().putString("download_dir", downloadDir).apply()
+    }
+
     fun reloadRepoInfo() = refreshRepoInfo()
 
-    /** The short-lived download address of a build artifact. The token goes to api.github.com only. */
-    suspend fun artifactUrl(id: Long): String {
-        val value = token ?: throw IOException(t("سجل الدخول أولًا", "Sign in first"))
-        return withRepo { _, base ->
-            val request = Request.Builder().url("https://api.github.com$base/actions/artifacts/$id/zip")
-                .header("Authorization", "Bearer $value").header("User-Agent", "GitGoUp").build()
-            OkHttpClient.Builder().followRedirects(false).build().newCall(request).execute().use { res ->
-                res.header("Location") ?: throw IOException(
-                    if (res.code == 410) t("انتهت صلاحية هذا الملف", "This artifact has expired") else "HTTP ${res.code}"
-                )
+    /**
+     * A resolver for the signed address of a build artifact or release file. Token and repository are
+     * captured now, so a retry still works after another repository is selected.
+     */
+    fun link(path: String, accept: String): (suspend () -> String)? {
+        val value = token ?: return null
+        val target = parseRepo(repo, login.orEmpty()) ?: return null
+        val url = "https://api.github.com/repos/${target.first}/${target.second}/$path"
+        val expired = t("انتهت صلاحية هذا الملف", "This file has expired")
+        return {
+            withContext(Dispatchers.IO) {
+                // The token goes to api.github.com only; the redirect is read, not followed.
+                val request = Request.Builder().url(url)
+                    .header("Authorization", "Bearer $value").header("Accept", accept).header("User-Agent", "GitGoUp").build()
+                OkHttpClient.Builder().followRedirects(false).build().newCall(request).execute().use { res ->
+                    res.header("Location") ?: throw IOException(if (res.code == 410) expired else "HTTP ${res.code}")
+                }
             }
         }
     }
