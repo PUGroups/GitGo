@@ -19,6 +19,8 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.net.URLEncoder
 import java.nio.file.Files
 import java.text.SimpleDateFormat
@@ -340,6 +342,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reloadRepoInfo() = refreshRepoInfo()
+
+    /** The short-lived download address of a build artifact. The token goes to api.github.com only. */
+    suspend fun artifactUrl(id: Long): String {
+        val value = token ?: throw IOException(t("سجل الدخول أولًا", "Sign in first"))
+        return withRepo { _, base ->
+            val request = Request.Builder().url("https://api.github.com$base/actions/artifacts/$id/zip")
+                .header("Authorization", "Bearer $value").header("User-Agent", "GitGoUp").build()
+            OkHttpClient.Builder().followRedirects(false).build().newCall(request).execute().use { res ->
+                res.header("Location") ?: throw IOException(
+                    if (res.code == 410) t("انتهت صلاحية هذا الملف", "This artifact has expired") else "HTTP ${res.code}"
+                )
+            }
+        }
+    }
 
     fun addFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return

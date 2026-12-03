@@ -419,7 +419,7 @@ private fun Repository(vm: MainViewModel) {
     var search by remember { mutableStateOf("") }
     Section(vm.t("المستودع", "Repository"), R.drawable.gh_repo) {
         Field("owner/name", vm.repo, vm::editRepo)
-        if (!vm.newRepo) vm.repoInfo?.let { ConnectedRepo(vm, it); RepoStats(vm, it.fullName) }
+        if (!vm.newRepo) vm.repoInfo?.let { RepoStats(vm, it) }
         var browsingRepo by remember { mutableStateOf(false) }
         if (!vm.newRepo && vm.repo.isNotBlank()) OutlinedButton(onClick = { browsingRepo = true }, modifier = Modifier.fillMaxWidth()) {
             IconLabel(R.drawable.gh_folder, vm.t("تصفح ملفات المستودع", "Browse repository files"))

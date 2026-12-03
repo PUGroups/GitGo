@@ -91,13 +91,11 @@ fun Avatar(url: String?, @DrawableRes fallback: Int, modifier: Modifier) {
 
 /** Logo and details of the repository the app is connected to. */
 @Composable
-fun ConnectedRepo(vm: MainViewModel, info: RepoInfo) {
+fun ConnectedRepo(vm: MainViewModel, info: RepoInfo, footer: @Composable ColumnScope.() -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val shape = RoundedCornerShape(16.dp)
-    Row(
-        Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.primary, shape).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.primary, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Avatar(info.avatarUrl, R.drawable.gh_repo, Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(info.fullName.substringAfter('/'), fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -109,11 +107,10 @@ fun ConnectedRepo(vm: MainViewModel, info: RepoInfo) {
                 Spacer(Modifier.width(6.dp))
                 Glyph(R.drawable.gh_branch, muted, 12.dp)
                 Text(info.defaultBranch, color = muted, fontSize = 12.sp, maxLines = 1)
-                Spacer(Modifier.width(6.dp))
-                Glyph(R.drawable.gh_star, muted, 12.dp)
-                Text("${info.stars}", color = muted, fontSize = 12.sp)
             }
             info.language?.let { Text(it, color = muted, fontSize = 12.sp) }
         }
+    }
+    footer()
     }
 }

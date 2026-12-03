@@ -25,6 +25,7 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 - 🔀 **Pull requests:** list, approve and merge
 - ✏️ **Edit repository details:** About, website and topics
 - ⭐ **Repository stats:** Readme, license, activity, stars, watch and forks
+- ⬇️ **Download build artifacts**, delete workflow runs and tags
 - 👀 **Preview** changes before pushing
 - 📊 **Connected repository card**, progress bar and live console
 - 📦 Create a new public or private repository

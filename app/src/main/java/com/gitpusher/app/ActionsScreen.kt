@@ -1,5 +1,14 @@
 package com.gitpusher.app
 
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,7 +33,10 @@ import kotlinx.coroutines.delay
 
 private class Line(val text: String, val color: Color)
 private class ReleaseItem(val title: String, val tag: String, val url: String, val label: String, val assets: List<Pair<String, String>>)
-private class Snapshot(val lines: List<Line>, val running: Boolean, val releases: List<ReleaseItem>, val tags: List<String>)
+private class RunItem(val id: Long, val number: String, val name: String, val title: String, val branch: String, val mark: String, val color: Color, val done: Boolean)
+private class Artifact(val id: Long, val name: String, val size: Long, val expired: Boolean)
+private class Snapshot(val runs: List<RunItem>, val lines: List<Line>, val running: Boolean, val releases: List<ReleaseItem>, val tags: List<String>)
+private class Deletion(val title: String, val message: String, val path: String)
 
 private val plain = Color(0xFFC9D1D9)
 private val green = Color(0xFF7EE2A0)
@@ -44,20 +56,21 @@ private fun state(item: JsonObject): Pair<String, Color> {
     }
 }
 
-/** The latest run with its jobs and steps; a failed job also shows the end of its log. */
-private suspend fun load(vm: MainViewModel): Snapshot = vm.withRepo { api, base ->
+/** The runs, and the jobs of the selected (or latest) one; a failed job also shows the end of its log. */
+private suspend fun load(vm: MainViewModel, selected: Long?): Snapshot = vm.withRepo { api, base ->
+    val items = ArrayList<RunItem>()
     val lines = ArrayList<Line>()
     var running = false
     try {
-        val runs = api.get("$base/actions/runs?per_page=5")["workflow_runs"].asJsonArray.map { it.asJsonObject }
+        val runs = api.get("$base/actions/runs?per_page=10")["workflow_runs"].asJsonArray.map { it.asJsonObject }
         if (runs.isEmpty()) lines.add(Line("No workflow runs yet", plain))
         runs.forEach { run ->
             val (mark, color) = state(run)
-            lines.add(Line("$mark #${run.text("run_number")} ${run.text("name")} (${run.text("head_branch")})", color))
+            val done = run.text("status") == "completed"
+            if (!done) running = true
+            items.add(RunItem(run["id"].asLong, run.text("run_number"), run.text("name"), run.text("display_title"), run.text("head_branch"), mark, color, done))
         }
-        runs.firstOrNull()?.let { run ->
-            running = run.text("status") != "completed"
-            lines.add(Line("", plain))
+        (runs.firstOrNull { it["id"].asLong == selected } ?: runs.firstOrNull())?.let { run ->
             lines.add(Line("$ run #${run.text("run_number")}: ${run.text("display_title")}", plain))
             api.get("$base/actions/runs/${run.text("id")}/jobs")["jobs"].asJsonArray.map { it.asJsonObject }.forEach { job ->
                 val (mark, color) = state(job)
@@ -87,7 +100,20 @@ private suspend fun load(vm: MainViewModel): Snapshot = vm.withRepo { api, base 
         )
     }
     val tags = api.call("GET", "$base/tags?per_page=30").asJsonArray.map { it.asJsonObject.text("name") }
-    Snapshot(lines, running, releases, tags)
+    Snapshot(items, lines, running, releases, tags)
+}
+
+private fun download(context: Context, url: String, name: String) {
+    val file = name.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".zip"
+    // Android 10+ can save to Download without a permission; older versions use the browser.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        context.getSystemService(DownloadManager::class.java).enqueue(
+            DownloadManager.Request(Uri.parse(url)).setTitle(file)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file),
+        )
+        Toast.makeText(context, "Download: $file", Toast.LENGTH_SHORT).show()
+    } else context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 }
 
 @Composable
@@ -96,13 +122,32 @@ fun ActionsScreen(vm: MainViewModel) {
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
+    var selected by remember(vm.repo) { mutableStateOf<Long?>(null) }
+    var deletion by remember { mutableStateOf<Deletion?>(null) }
+    // Artifacts of the runs the user opened.
+    val artifacts = remember(vm.repo) { mutableStateMapOf<Long, List<Artifact>>() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val uri = LocalUriHandler.current
+
+    fun act(block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                vm.error = e.message ?: e.javaClass.simpleName
+            }
+        }
+    }
+
     // Refreshes by itself while a run is in progress; leaving the tab stops it.
-    LaunchedEffect(vm.repo, attempt) {
+    LaunchedEffect(vm.repo, attempt, selected) {
         do {
             loading = true
             try {
-                data = load(vm); error = null
+                data = load(vm, selected); error = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -115,11 +160,12 @@ fun ActionsScreen(vm: MainViewModel) {
         } while (again)
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val danger = MaterialTheme.colorScheme.error
     Button(onClick = { attempt++ }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
         IconLabel(R.drawable.gh_sync, vm.t("تحديث", "Refresh"))
     }
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    error?.let { Text(it, color = danger) }
 
     // A terminal is always dark and left-to-right.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -128,42 +174,108 @@ fun ActionsScreen(vm: MainViewModel) {
                 "GitHub Actions · ${vm.repo}", Modifier.fillMaxWidth().background(Color(0xFF161B22)).padding(12.dp),
                 color = Color(0xFF8B949E), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
             )
-            Column(Modifier.fillMaxWidth().height(320.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
+            Column(Modifier.fillMaxWidth().height(260.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                if (data == null && loading) Text("$ loading...", color = plain, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 data?.lines?.forEach { Text(it.text, color = it.color, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
             }
         }
     }
 
-    data?.let { snapshot ->
-        ListCard(vm.t("الإصدارات", "Releases") + " (${snapshot.releases.size})") {
-            if (snapshot.releases.isEmpty()) Text(vm.t("لا توجد إصدارات", "No releases"), color = muted)
-            snapshot.releases.forEach { release ->
-                TextButton(onClick = { uri.openUri(release.url) }) { IconLabel(R.drawable.gh_tag, release.title) }
-                Text("${release.label} · ${release.tag}", color = muted, fontSize = 12.sp)
-                release.assets.forEach { (name, url) ->
-                    OutlinedButton(onClick = { uri.openUri(url) }) { IconLabel(R.drawable.gh_file, name) }
-                }
-                HorizontalDivider()
+    val snapshot = data ?: return
+    Text(vm.t("العمليات", "Workflow runs") + " (${snapshot.runs.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    snapshot.runs.forEach { run ->
+        ItemCard {
+            Text("\u2066${run.mark} #${run.number} ${run.name}\u2069", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text(run.title, fontSize = 13.sp)
+            Text(run.branch, color = muted, fontSize = 12.sp)
+            Row {
+                TextButton(onClick = { selected = run.id }) { IconLabel(R.drawable.gh_eye, vm.t("السجل", "Log")) }
+                TextButton(onClick = {
+                    act {
+                        artifacts[run.id] = vm.withRepo { api, base ->
+                            api.get("$base/actions/runs/${run.id}/artifacts")["artifacts"].asJsonArray.map { it.asJsonObject }
+                                .map { Artifact(it["id"].asLong, it.text("name"), it["size_in_bytes"].asLong, it["expired"].asBoolean) }
+                        }
+                    }
+                }) { IconLabel(R.drawable.gh_file, vm.t("المخرجات", "Artifacts")) }
+                TextButton(
+                    onClick = {
+                        deletion = Deletion(
+                            vm.t("حذف العملية", "Delete run"),
+                            "#${run.number} ${run.title}\n" + vm.t("يُحذف سجلها ومخرجاتها نهائيًا.", "Its logs and artifacts are deleted for good."),
+                            "actions/runs/${run.id}",
+                        )
+                    },
+                    enabled = run.done,
+                ) { Text(vm.t("حذف", "Delete"), color = if (run.done) danger else muted) }
             }
-        }
-        ListCard(vm.t("التاغات", "Tags") + " (${snapshot.tags.size})") {
-            if (snapshot.tags.isEmpty()) Text(vm.t("لا توجد تاغات", "No tags"), color = muted)
-            snapshot.tags.forEach { tag ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Glyph(R.drawable.gh_tag, MaterialTheme.colorScheme.primary)
-                    Text("⁦$tag⁩", Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            artifacts[run.id]?.let { list ->
+                if (list.isEmpty()) Text(vm.t("لا توجد مخرجات", "No artifacts"), color = muted, fontSize = 12.sp)
+                list.forEach { item ->
+                    OutlinedButton(
+                        onClick = { act { download(context, vm.artifactUrl(item.id), item.name) } },
+                        enabled = !item.expired, modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val size = if (item.size < 1048576) "${item.size / 1024} KB" else "${item.size / 1048576} MB"
+                        IconLabel(R.drawable.gh_zip, "${item.name} · " + if (item.expired) vm.t("منتهي", "expired") else size)
+                    }
                 }
             }
         }
     }
+
+    Text(vm.t("الإصدارات", "Releases") + " (${snapshot.releases.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    if (snapshot.releases.isEmpty()) Text(vm.t("لا توجد إصدارات", "No releases"), color = muted)
+    snapshot.releases.forEach { release ->
+        ItemCard {
+            TextButton(onClick = { uri.openUri(release.url) }) { IconLabel(R.drawable.gh_tag, release.title) }
+            Text("${release.label} · ${release.tag}", color = muted, fontSize = 12.sp)
+            release.assets.forEach { (name, url) ->
+                OutlinedButton(onClick = { uri.openUri(url) }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_file, name) }
+            }
+        }
+    }
+
+    Text(vm.t("التاغات", "Tags") + " (${snapshot.tags.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    if (snapshot.tags.isEmpty()) Text(vm.t("لا توجد تاغات", "No tags"), color = muted)
+    snapshot.tags.forEach { tag ->
+        ItemCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Glyph(R.drawable.gh_tag, MaterialTheme.colorScheme.primary)
+                Text("\u2066$tag\u2069", Modifier.weight(1f).padding(horizontal = 10.dp))
+                TextButton(onClick = {
+                    val released = snapshot.releases.any { it.tag == tag }
+                    deletion = Deletion(
+                        vm.t("حذف التاغ", "Delete tag"),
+                        "\u2066$tag\u2069\n" + vm.t("يُحذف من GitHub نهائيًا.", "It is removed from GitHub.") +
+                            if (released) vm.t("\nله إصدار، وسيتحول الإصدار إلى مسودة.", "\nIt has a release, which will become a draft.") else "",
+                        "git/refs/tags/" + tag.split('/').joinToString("/") { Uri.encode(it) },
+                    )
+                }) { Text(vm.t("حذف", "Delete"), color = danger) }
+            }
+        }
+    }
+
+    deletion?.let { target ->
+        AppDialog(
+            icon = R.drawable.gh_alert, tone = danger, title = target.title, message = target.message,
+            confirm = vm.t("حذف", "Delete"),
+            onConfirm = {
+                deletion = null
+                act {
+                    vm.withRepo { api, base -> api.call("DELETE", "$base/${target.path}") }
+                    selected = null
+                    attempt++
+                }
+            },
+            cancel = vm.t("إلغاء", "Cancel"), onDismiss = { deletion = null },
+        )
+    }
 }
 
 @Composable
-private fun ListCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            content()
-        }
+private fun ItemCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
     }
 }

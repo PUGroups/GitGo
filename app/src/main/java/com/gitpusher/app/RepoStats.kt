@@ -21,7 +21,8 @@ private fun JsonObject.opt(key: String) = get(key)?.takeUnless { it.isJsonNull }
 
 /** Readme, license and activity links, the counters, and the watch switch of the connected repository. */
 @Composable
-fun RepoStats(vm: MainViewModel, fullName: String) {
+fun RepoStats(vm: MainViewModel, info: RepoInfo) {
+    val fullName = info.fullName
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     var stats by remember(fullName) { mutableStateOf<Stats?>(null) }
@@ -76,30 +77,32 @@ fun RepoStats(vm: MainViewModel, fullName: String) {
     }
 
     val data = stats
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column {
+    ConnectedRepo(vm, info) {
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth()) {
+            StatCell(R.drawable.gh_commit, "Activity", null) { uri.openUri("https://github.com/$fullName/activity") }
+            StatCell(R.drawable.gh_star, "Stars", data?.stars) { uri.openUri("https://github.com/$fullName/stargazers") }
+            StatCell(R.drawable.gh_eye, "Watchers", data?.watchers) { uri.openUri("https://github.com/$fullName/watchers") }
+            StatCell(R.drawable.gh_branch, "Forks", data?.forks) { uri.openUri("https://github.com/$fullName/forks") }
+        }
+        if (data != null) TextButton(
+            onClick = {
+                run {
+                    vm.withRepo { api, base ->
+                        if (data.watching) api.call("DELETE", "$base/subscription")
+                        else api.call("PUT", "$base/subscription", mapOf("subscribed" to true))
+                    }
+                    reload++
+                }
+            },
+            enabled = !busy, modifier = Modifier.fillMaxWidth(),
+        ) { IconLabel(R.drawable.gh_eye, if (data.watching) vm.t("إلغاء المتابعة (Unwatch)", "Unwatch") else vm.t("متابعة (Watch)", "Watch")) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         failed?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+    }
+    Column {
         StatRow(R.drawable.gh_file, "Readme", "") { if (!busy) read("Readme", "readme") }
         StatRow(R.drawable.gh_file, "License", data?.license.orEmpty()) { if (!busy) read("License", "license") }
-        StatRow(R.drawable.gh_commit, "Activity", "") { uri.openUri("https://github.com/$fullName/activity") }
-        if (data != null) {
-            StatRow(R.drawable.gh_star, "Stars", "${data.stars}") { uri.openUri("https://github.com/$fullName/stargazers") }
-            StatRow(R.drawable.gh_eye, "Watchers", "${data.watchers}") { uri.openUri("https://github.com/$fullName/watchers") }
-            StatRow(R.drawable.gh_branch, "Forks", "${data.forks}") { uri.openUri("https://github.com/$fullName/forks") }
-            OutlinedButton(
-                onClick = {
-                    run {
-                        vm.withRepo { api, base ->
-                            if (data.watching) api.call("DELETE", "$base/subscription")
-                            else api.call("PUT", "$base/subscription", mapOf("subscribed" to true))
-                        }
-                        reload++
-                    }
-                },
-                enabled = !busy, modifier = Modifier.fillMaxWidth(),
-            ) { IconLabel(R.drawable.gh_eye, if (data.watching) vm.t("إلغاء المتابعة (Unwatch)", "Unwatch") else vm.t("متابعة (Watch)", "Watch")) }
-        } else if (failed == null) Text(vm.t("جارٍ التحميل…", "Loading…"), color = muted, fontSize = 12.sp)
     }
 
     document?.let { (title, text) ->
@@ -107,6 +110,16 @@ fun RepoStats(vm: MainViewModel, fullName: String) {
             // Isolated so that English text keeps its direction in the Arabic layout.
             text.lines().forEach { Text("⁨$it⁩", fontSize = 12.sp) }
         }
+    }
+}
+
+/** One of the equal columns inside the repository card. */
+@Composable
+private fun RowScope.StatCell(icon: Int, label: String, count: Int?, onClick: () -> Unit) {
+    Column(Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Glyph(icon, MaterialTheme.colorScheme.primary, 18.dp)
+        if (count != null) Text("$count", fontSize = 14.sp)
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1)
     }
 }
 
