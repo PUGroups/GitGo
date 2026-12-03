@@ -227,15 +227,16 @@ private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onForce: () ->
         LaunchedEffect(vm.busy) {
             if (vm.busy && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // One full-width button per row, so labels never break on narrow screens or large fonts.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val ready = !vm.busy && !vm.reading && (vm.hasFiles || vm.sendTag)
             OutlinedButton(
                 onClick = vm::preview, enabled = ready && vm.hasFiles && vm.mode != Mode.FORCE,
-                modifier = Modifier.weight(1f).height(52.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { IconLabel(R.drawable.gh_eye, vm.t("معاينة", "Preview")) }
             Button(
                 onClick = { if (vm.hasZip && vm.mode == Mode.FORCE) onForce() else vm.push() },
-                enabled = ready, modifier = Modifier.weight(2f).height(52.dp),
+                enabled = ready, modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 when {
                     !vm.hasFiles && vm.sendTag -> IconLabel(R.drawable.gh_tag, vm.t("أرسل التاغ فقط", "Send tag only"))

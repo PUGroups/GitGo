@@ -29,10 +29,8 @@ fun DownloadsButton(vm: MainViewModel) {
                 if (percent >= 0) CircularProgressIndicator(progress = { percent / 100f }, modifier = Modifier.size(40.dp), strokeWidth = 3.dp)
                 else CircularProgressIndicator(Modifier.size(40.dp), strokeWidth = 3.dp)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Glyph(R.drawable.gh_download, tone, if (state == DownloadState.RUNNING && percent >= 0) 14.dp else 22.dp)
-                if (state == DownloadState.RUNNING && percent >= 0) Text("$percent%", fontSize = 9.sp, color = tone)
-            }
+            // The ring alone shows progress here; the number is in the panel and the notification.
+            Glyph(R.drawable.gh_download, tone, 20.dp)
         }
     }
     if (open) Sheet(vm.t("التنزيل", "Download"), { open = false }, vm.t("إغلاق", "Close")) {
