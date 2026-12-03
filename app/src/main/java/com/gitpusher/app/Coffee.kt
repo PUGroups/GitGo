@@ -8,6 +8,10 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,16 +36,22 @@ import androidx.compose.ui.window.Dialog
 /** Your PayPal.me link, e.g. "https://paypal.me/yourname". The PayPal card stays hidden while empty. */
 private const val PAYPAL_URL = ""
 
-private class Wallet(val title: String, val network: String?, val value: String, @DrawableRes val qr: Int)
+private enum class Provider(val title: String, val color: Color, val logoName: String) {
+    REDOTPAY("RedotPay", Color(0xFFD7263D), "logo_redotpay"),
+    BINANCE("Binance", Color(0xFFB7860B), "logo_binance"),
+}
+
+/** [network] is null for an account ID. [tab] is the short label of the selector. */
+private class Wallet(val provider: Provider, val tab: String, val network: String?, val value: String, @DrawableRes val qr: Int)
 
 // Check every character before changing these: money sent to a wrong address cannot be recovered.
 private val wallets = listOf(
-    Wallet("RedotPay ID", null, "1835444852", R.drawable.qr_redot_id),
-    Wallet("RedotPay · USDT", "Tron (TRC20)", "TFnaGWKEeWD4hdv1XdWM3WghK7pAdvQg7h", R.drawable.qr_redot_trc20),
-    Wallet("RedotPay · USDT", "Solana", "GmwAUcoYB8QZ14TUx6LaywZ6Z81ZjeZBs9k2VhXqovoU", R.drawable.qr_redot_sol),
-    Wallet("Binance UID", null, "842507616", R.drawable.qr_binance_pay),
-    Wallet("Binance · USDT", "TON", "UQA02pjpMsdX6sHBt5XjocTp_EL5Km1V2bKJ-KUD1Rcz-g-J", R.drawable.qr_binance_ton),
-    Wallet("Binance · USDT", "Solana", "6uk8Vx39RK7piSmfuskP7qRQ42LZytoAjfkkDrv747Gp", R.drawable.qr_binance_sol),
+    Wallet(Provider.REDOTPAY, "ID", null, "1835444852", R.drawable.qr_redot_id),
+    Wallet(Provider.REDOTPAY, "TRC20", "Tron (TRC20)", "TFnaGWKEeWD4hdv1XdWM3WghK7pAdvQg7h", R.drawable.qr_redot_trc20),
+    Wallet(Provider.REDOTPAY, "Solana", "Solana", "GmwAUcoYB8QZ14TUx6LaywZ6Z81ZjeZBs9k2VhXqovoU", R.drawable.qr_redot_sol),
+    Wallet(Provider.BINANCE, "UID", null, "842507616", R.drawable.qr_binance_pay),
+    Wallet(Provider.BINANCE, "TON", "TON", "UQA02pjpMsdX6sHBt5XjocTp_EL5Km1V2bKJ-KUD1Rcz-g-J", R.drawable.qr_binance_ton),
+    Wallet(Provider.BINANCE, "Solana", "Solana", "6uk8Vx39RK7piSmfuskP7qRQ42LZytoAjfkkDrv747Gp", R.drawable.qr_binance_sol),
 )
 
 private val coffee = Color(0xFFFFC439)
@@ -56,50 +66,130 @@ fun CoffeeButton(vm: MainViewModel) {
     if (open) CoffeeDialog(vm) { open = false }
 }
 
+/**
+ * The provider's logo, taken from res/drawable-nodpi/logo_redotpay.png or logo_binance.png when the
+ * file is there (use the official brand kit). Otherwise a plain letter badge.
+ */
+@Composable
+private fun ProviderLogo(provider: Provider) {
+    val context = LocalContext.current
+    val id = remember(provider) { context.resources.getIdentifier(provider.logoName, "drawable", context.packageName) }
+    if (id != 0) Image(painterResource(id), contentDescription = provider.title, modifier = Modifier.size(40.dp))
+    else Box(Modifier.size(40.dp).background(provider.color, CircleShape), contentAlignment = Alignment.Center) {
+        Text(provider.title.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CoffeeDialog(vm: MainViewModel, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    fun copy(wallet: Wallet) {
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(wallet.title, wallet.value))
-        Toast.makeText(context, vm.t("تم النسخ", "Copied"), Toast.LENGTH_SHORT).show()
-    }
+    val scheme = MaterialTheme.colorScheme
+    var provider by remember { mutableStateOf(Provider.REDOTPAY) }
+    var wallet by remember { mutableStateOf(wallets.first()) }
+    var confirming by remember { mutableStateOf<Wallet?>(null) }
     Dialog(onDismissRequest = onClose) {
-        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(shape = RoundedCornerShape(28.dp), color = scheme.surface) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(vm.t("☕ ادعم GitGo", "☕ Support GitGo"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (PAYPAL_URL.isNotEmpty()) Button(
-                        onClick = {
-                            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PAYPAL_URL))) }
-                            catch (e: ActivityNotFoundException) { vm.error = PAYPAL_URL }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("PayPal") }
-                    wallets.forEach { wallet ->
-                        Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(wallet.title, fontWeight = FontWeight.Bold)
-                            wallet.network?.let { Text(vm.t("الشبكة: ", "Network: ") + it, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp) }
-                            // Addresses are always left-to-right and shown in full.
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(wallet.value, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = muted)
-                            }
-                            Image(
-                                painterResource(wallet.qr), contentDescription = "QR",
-                                modifier = Modifier.size(200.dp).align(Alignment.CenterHorizontally).clip(RoundedCornerShape(12.dp)),
-                            )
-                            TextButton(onClick = { copy(wallet) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                                Text(vm.t("نسخ العنوان", "Copy address"))
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PayPalButton(vm)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Provider.values().forEach { item ->
+                            val selected = item == provider
+                            val shape = RoundedCornerShape(18.dp)
+                            Column(
+                                Modifier.weight(1f).clip(shape)
+                                    .background(if (selected) item.color.copy(alpha = 0.18f) else scheme.surfaceVariant)
+                                    .border(2.dp, if (selected) item.color else Color.Transparent, shape)
+                                    .clickable { provider = item; wallet = wallets.first { it.provider == item } }
+                                    .padding(vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ProviderLogo(item)
+                                Text(item.title, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    Text(vm.t("أرسل USDT على الشبكة المذكورة فقط.", "Send USDT only on the network shown."), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        wallets.filter { it.provider == provider }.forEach { item ->
+                            FilterChip(selected = item == wallet, onClick = { wallet = item }, label = { Text(item.tab) })
+                        }
+                    }
+                    Text(
+                        wallet.network?.let { "USDT · $it" } ?: "${provider.title} ${wallet.tab}",
+                        color = scheme.primary, fontWeight = FontWeight.Bold,
+                    )
+                    Image(painterResource(wallet.qr), contentDescription = "QR", modifier = Modifier.size(210.dp).clip(RoundedCornerShape(16.dp)))
+                    LtrAddress(wallet.value)
+                    Text(
+                        wallet.network?.let { vm.t("⚠️ USDT على شبكة $it فقط", "⚠️ USDT on $it only") }
+                            ?: vm.t("⚠️ تأكد من المعرّف قبل الإرسال", "⚠️ Check the ID before sending"),
+                        color = scheme.error, fontSize = 12.sp, textAlign = TextAlign.Center,
+                    )
+                    Button(onClick = { confirming = wallet }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(vm.t("نسخ", "Copy")) }
                 }
                 TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) { Text(vm.t("إغلاق", "Close")) }
             }
         }
     }
+    confirming?.let { ConfirmCopy(vm, it) { confirming = null } }
+}
+
+/** Two checks before the address reaches the clipboard: the network, then the address itself. */
+@Composable
+private fun ConfirmCopy(vm: MainViewModel, wallet: Wallet, onDone: () -> Unit) {
+    val context = LocalContext.current
+    var step by remember { mutableStateOf(1) }
+    val amber = Color(0xFFF5A524)
+    if (step == 1) AppDialog(
+        icon = R.drawable.gh_alert, tone = amber,
+        title = vm.t("تحقق ١ من ٢", "Check 1 of 2"),
+        message = wallet.network?.let {
+            vm.t("سترسل USDT على شبكة $it إلى ${wallet.provider.title}.\nالإرسال على شبكة أخرى يضيّع المال ولا يمكن استرجاعه.",
+                "You will send USDT on $it to ${wallet.provider.title}.\nSending on another network loses the money for good.")
+        } ?: vm.t("سترسل إلى حساب ${wallet.provider.title} بالمعرّف التالي. التحويل لا يمكن التراجع عنه.",
+            "You will send to this ${wallet.provider.title} account. A transfer cannot be undone."),
+        confirm = vm.t("فهمت", "I understand"), onConfirm = { step = 2 },
+        cancel = vm.t("إلغاء", "Cancel"), onDismiss = onDone,
+    ) else AppDialog(
+        icon = R.drawable.gh_check, tone = amber,
+        title = vm.t("تحقق ٢ من ٢", "Check 2 of 2"),
+        // Isolated left-to-right so the two ends do not swap places in Arabic.
+        message = "\u2066${wallet.value}\u2069\n\n" + vm.t(
+            "يبدأ بـ \u2066${wallet.value.take(5)}\u2069 وينتهي بـ \u2066${wallet.value.takeLast(5)}\u2069\nقارنهما مرة أخرى بعد اللصق وقبل الإرسال.",
+            "Starts with ${wallet.value.take(5)}, ends with ${wallet.value.takeLast(5)}.\nCompare both again after pasting, before you send.",
+        ),
+        confirm = vm.t("نسخ الآن", "Copy now"),
+        onConfirm = {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(wallet.provider.title, wallet.value))
+            Toast.makeText(context, vm.t("تم النسخ", "Copied"), Toast.LENGTH_SHORT).show()
+            onDone()
+        },
+        cancel = vm.t("إلغاء", "Cancel"), onDismiss = onDone,
+    )
+}
+
+@Composable
+private fun LtrAddress(value: String) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Text(
+            value, fontFamily = FontFamily.Monospace, fontSize = 13.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp),
+        )
+    }
+}
+
+@Composable
+private fun PayPalButton(vm: MainViewModel) {
+    val context = LocalContext.current
+    if (PAYPAL_URL.isNotEmpty()) Button(
+        onClick = {
+            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PAYPAL_URL))) }
+            catch (e: ActivityNotFoundException) { vm.error = PAYPAL_URL }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("PayPal") }
 }
