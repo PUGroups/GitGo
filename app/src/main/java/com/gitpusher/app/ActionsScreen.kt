@@ -10,6 +10,10 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,8 +60,8 @@ private fun state(item: JsonObject): Pair<String, Color> {
     }
 }
 
-/** The runs, and the jobs of the selected (or latest) one; a failed job also shows the end of its log. */
-private suspend fun load(vm: MainViewModel, selected: Long?): Snapshot = vm.withRepo { api, base ->
+/** The runs, and the jobs of the latest one; a failed job also shows the end of its log. */
+private suspend fun load(vm: MainViewModel): Snapshot = vm.withRepo { api, base ->
     val items = ArrayList<RunItem>()
     val lines = ArrayList<Line>()
     var running = false
@@ -70,7 +74,7 @@ private suspend fun load(vm: MainViewModel, selected: Long?): Snapshot = vm.with
             if (!done) running = true
             items.add(RunItem(run["id"].asLong, run.text("run_number"), run.text("name"), run.text("display_title"), run.text("head_branch"), mark, color, done))
         }
-        (runs.firstOrNull { it["id"].asLong == selected } ?: runs.firstOrNull())?.let { run ->
+        runs.firstOrNull()?.let { run ->
             lines.add(Line("$ run #${run.text("run_number")}: ${run.text("display_title")}", plain))
             api.get("$base/actions/runs/${run.text("id")}/jobs")["jobs"].asJsonArray.map { it.asJsonObject }.forEach { job ->
                 val (mark, color) = state(job)
@@ -122,7 +126,7 @@ fun ActionsScreen(vm: MainViewModel) {
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
-    var selected by remember(vm.repo) { mutableStateOf<Long?>(null) }
+    var logOf by remember(vm.repo) { mutableStateOf<RunItem?>(null) }
     var deletion by remember { mutableStateOf<Deletion?>(null) }
     // Artifacts of the runs the user opened.
     val artifacts = remember(vm.repo) { mutableStateMapOf<Long, List<Artifact>>() }
@@ -143,11 +147,11 @@ fun ActionsScreen(vm: MainViewModel) {
     }
 
     // Refreshes by itself while a run is in progress; leaving the tab stops it.
-    LaunchedEffect(vm.repo, attempt, selected) {
+    LaunchedEffect(vm.repo, attempt) {
         do {
             loading = true
             try {
-                data = load(vm, selected); error = null
+                data = load(vm); error = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -188,26 +192,23 @@ fun ActionsScreen(vm: MainViewModel) {
             Text("\u2066${run.mark} #${run.number} ${run.name}\u2069", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Text(run.title, fontSize = 13.sp)
             Text(run.branch, color = muted, fontSize = 12.sp)
-            Row {
-                TextButton(onClick = { selected = run.id }) { IconLabel(R.drawable.gh_eye, vm.t("السجل", "Log")) }
-                TextButton(onClick = {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(R.drawable.gh_eye, vm.t("السجل", "Log"), MaterialTheme.colorScheme.primary) { logOf = run }
+                ActionButton(R.drawable.gh_zip, vm.t("المخرجات", "Files"), MaterialTheme.colorScheme.secondary) {
                     act {
                         artifacts[run.id] = vm.withRepo { api, base ->
                             api.get("$base/actions/runs/${run.id}/artifacts")["artifacts"].asJsonArray.map { it.asJsonObject }
                                 .map { Artifact(it["id"].asLong, it.text("name"), it["size_in_bytes"].asLong, it["expired"].asBoolean) }
                         }
                     }
-                }) { IconLabel(R.drawable.gh_file, vm.t("المخرجات", "Artifacts")) }
-                TextButton(
-                    onClick = {
-                        deletion = Deletion(
-                            vm.t("حذف العملية", "Delete run"),
-                            "#${run.number} ${run.title}\n" + vm.t("يُحذف سجلها ومخرجاتها نهائيًا.", "Its logs and artifacts are deleted for good."),
-                            "actions/runs/${run.id}",
-                        )
-                    },
-                    enabled = run.done,
-                ) { Text(vm.t("حذف", "Delete"), color = if (run.done) danger else muted) }
+                }
+                ActionButton(R.drawable.gh_x, vm.t("حذف", "Delete"), danger, enabled = run.done) {
+                    deletion = Deletion(
+                        vm.t("حذف العملية", "Delete run"),
+                        "#${run.number} ${run.title}\n" + vm.t("يُحذف سجلها ومخرجاتها نهائيًا.", "Its logs and artifacts are deleted for good."),
+                        "actions/runs/${run.id}",
+                    )
+                }
             }
             artifacts[run.id]?.let { list ->
                 if (list.isEmpty()) Text(vm.t("لا توجد مخرجات", "No artifacts"), color = muted, fontSize = 12.sp)
@@ -243,7 +244,9 @@ fun ActionsScreen(vm: MainViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Glyph(R.drawable.gh_tag, MaterialTheme.colorScheme.primary)
                 Text("\u2066$tag\u2069", Modifier.weight(1f).padding(horizontal = 10.dp))
-                TextButton(onClick = {
+                FilledTonalButton(
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = danger.copy(alpha = 0.12f), contentColor = danger),
+                    onClick = {
                     val released = snapshot.releases.any { it.tag == tag }
                     deletion = Deletion(
                         vm.t("حذف التاغ", "Delete tag"),
@@ -251,10 +254,12 @@ fun ActionsScreen(vm: MainViewModel) {
                             if (released) vm.t("\nله إصدار، وسيتحول الإصدار إلى مسودة.", "\nIt has a release, which will become a draft.") else "",
                         "git/refs/tags/" + tag.split('/').joinToString("/") { Uri.encode(it) },
                     )
-                }) { Text(vm.t("حذف", "Delete"), color = danger) }
+                }) { IconLabel(R.drawable.gh_x, vm.t("حذف", "Delete")) }
             }
         }
     }
+
+    logOf?.let { run -> LogDialog(vm, run) { logOf = null } }
 
     deletion?.let { target ->
         AppDialog(
@@ -264,7 +269,6 @@ fun ActionsScreen(vm: MainViewModel) {
                 deletion = null
                 act {
                     vm.withRepo { api, base -> api.call("DELETE", "$base/${target.path}") }
-                    selected = null
                     attempt++
                 }
             },
@@ -277,5 +281,70 @@ fun ActionsScreen(vm: MainViewModel) {
 private fun ItemCard(content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+    }
+}
+
+/** Three equal buttons under each run: icon above label, tinted with its own colour. */
+@Composable
+private fun RowScope.ActionButton(icon: Int, label: String, tone: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    val color = if (enabled) tone else MaterialTheme.colorScheme.outline
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = 0.12f))
+            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Glyph(icon, color, 18.dp)
+        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** Jobs, steps and the end of each finished job's log for one run. */
+private suspend fun runLog(vm: MainViewModel, id: Long): List<Line> = vm.withRepo { api, base ->
+    val lines = ArrayList<Line>()
+    api.get("$base/actions/runs/$id/jobs")["jobs"].asJsonArray.map { it.asJsonObject }.forEach { job ->
+        val (mark, color) = state(job)
+        lines.add(Line("$mark ${job.text("name")}", color))
+        job.get("steps")?.asJsonArray?.map { it.asJsonObject }?.forEach { step ->
+            val (stepMark, stepColor) = state(step)
+            lines.add(Line("  $stepMark ${step.text("name")}", stepColor))
+        }
+        if (job.text("status") == "completed") {
+            lines.add(Line("", plain))
+            try {
+                val all = api.text("$base/actions/jobs/${job.text("id")}/logs").lines()
+                    .map { it.replace(Regex("^\\S+Z "), "").replace(Regex("\u001B\\[[0-9;]*m"), "") }
+                all.takeLast(300).forEach { lines.add(Line(it, if (it.startsWith("e: ") || "##[error]" in it) red else plain)) }
+            } catch (e: Exception) {
+                lines.add(Line("Log unavailable: ${e.message}", red))
+            }
+        }
+    }
+    if (lines.isEmpty()) lines.add(Line("No jobs", plain))
+    lines
+}
+
+@Composable
+private fun LogDialog(vm: MainViewModel, run: RunItem, onClose: () -> Unit) {
+    var lines by remember(run.id) { mutableStateOf<List<Line>?>(null) }
+    LaunchedEffect(run.id) {
+        lines = try {
+            runLog(vm, run.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            listOf(Line(e.message ?: e.javaClass.simpleName, red))
+        }
+    }
+    Dialog(onDismissRequest = onClose) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF0D1117)).padding(12.dp)) {
+            Text("\u2066#${run.number} ${run.name}\u2069", color = plain, fontWeight = FontWeight.Bold)
+            if (lines == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                LazyColumn(Modifier.fillMaxWidth().height(420.dp).padding(vertical = 8.dp)) {
+                    items(lines.orEmpty()) { Text(it.text, color = it.color, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+                }
+            }
+            TextButton(onClick = onClose) { Text(vm.t("إغلاق", "Close")) }
+        }
     }
 }
