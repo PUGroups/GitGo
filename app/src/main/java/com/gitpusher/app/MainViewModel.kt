@@ -307,7 +307,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var reading by mutableStateOf(false)
         private set
 
-    private fun displayName(uri: Uri): String? = getApplication<Application>().contentResolver
+    private fun displayName(uri: Uri): String? = if (uri.scheme == "file") uri.lastPathSegment else getApplication<Application>().contentResolver
         .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
 
     /** Reads at most one byte past the limit, so a huge file is never loaded whole. */
@@ -592,7 +592,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val resolver = getApplication<Application>().contentResolver
                 val (name, parsed) = io {
-                    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "project.zip"
+                    val name = displayName(uri) ?: "project.zip"
                     val bytes = resolver.openInputStream(uri)!!.use { it.readBytes() }
                     name to Zip.read(bytes)
                 }

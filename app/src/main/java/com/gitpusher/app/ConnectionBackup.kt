@@ -51,8 +51,8 @@ fun ConnectionBackup(vm: MainViewModel) {
             }
         }
     }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) scope.launch {
+    fun read(uri: Uri) {
+        scope.launch {
             try {
                 val data = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)!!.use { input ->
@@ -75,6 +75,13 @@ fun ConnectionBackup(vm: MainViewModel) {
             }
         }
     }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? -> if (uri != null) read(uri) }
+    val storage = rememberStorageAccess()
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) FileChooser(
+        vm, setOf("ggu"), multiple = false, onDismiss = { choosing = false },
+        onSystem = { choosing = false; pick.launch(arrayOf("*/*")) },
+    ) { files -> choosing = false; read(Uri.fromFile(files.first())) }
 
     Section(vm.t("نقل الاتصال", "Move connection"), R.drawable.gh_key) {
         Text(
@@ -84,7 +91,7 @@ fun ConnectionBackup(vm: MainViewModel) {
         if (vm.login != null) Button(onClick = { exporting = true }, modifier = Modifier.fillMaxWidth()) {
             IconLabel(R.drawable.gh_upload, vm.t("تصدير", "Export"))
         }
-        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = !vm.busy && !vm.signingIn, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { if (storage.granted) choosing = true else pick.launch(arrayOf("*/*")) }, enabled = !vm.busy && !vm.signingIn, modifier = Modifier.fillMaxWidth()) {
             IconLabel(R.drawable.gh_download, vm.t("استيراد", "Import"))
         }
     }

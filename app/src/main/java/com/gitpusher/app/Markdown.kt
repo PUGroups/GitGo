@@ -51,9 +51,26 @@ private fun styled(text: String, link: Color, code: Color): AnnotatedString = bu
     append(text.substring(from))
 }
 
+private val picture = Regex("!\\[([^\\]]*)\\]\\([^)]*\\)")
+private val htmlImage = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
+private val altText = Regex("alt=\"([^\"]*)\"")
+private val htmlTag = Regex(
+    "</?(?:div|p|br|a|b|i|em|strong|h[1-6]|span|center|sub|sup|picture|source|details|summary|table|thead|tbody|tr|td|th|ul|ol|li|kbd|code|pre|hr)\\b[^>]*>",
+    RegexOption.IGNORE_CASE,
+)
+
+/** READMEs mix HTML and pictures into Markdown: keep their words, drop the markup. Code blocks stay as they are. */
+private fun simplify(source: String): String = source.split("```").mapIndexed { index, part ->
+    if (index % 2 == 1) part else part
+        .replace(picture) { it.groupValues[1] }
+        .replace(htmlImage) { altText.find(it.value)?.groupValues?.get(1).orEmpty() }
+        .replace(htmlTag, "")
+        .replace(Regex("\n{3,}"), "\n\n")
+}.joinToString("```")
+
 /** A light offline preview of GitHub Markdown: enough for release notes, not a full renderer. */
 @Composable
-fun Markdown(source: String, modifier: Modifier = Modifier) {
+fun Markdown(source: String, modifier: Modifier = Modifier, withoutHtml: Boolean = false) {
     val link = MaterialTheme.colorScheme.primary
     val code = MaterialTheme.colorScheme.surfaceVariant
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -73,7 +90,8 @@ fun Markdown(source: String, modifier: Modifier = Modifier) {
     )
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val lines = source.replace(Regex("(?s)<!--.*?-->"), "").replace("\r", "").split('\n')
+        val lines = source.replace(Regex("(?s)<!--.*?-->"), "").replace("\r", "")
+            .let { if (withoutHtml) simplify(it) else it }.split('\n')
         var i = 0
         while (i < lines.size) {
             val raw = lines[i]

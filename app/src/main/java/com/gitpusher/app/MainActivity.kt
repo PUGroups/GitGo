@@ -449,11 +449,6 @@ private fun Repository(vm: MainViewModel) {
         Favorites(vm)
         Field("owner/name", vm.repo, vm::editRepo)
         if (!vm.newRepo) vm.repoInfo?.let { RepoStats(vm, it) }
-        var browsingRepo by remember { mutableStateOf(false) }
-        if (!vm.newRepo && vm.repo.isNotBlank()) OutlinedButton(onClick = { browsingRepo = true }, modifier = Modifier.fillMaxWidth()) {
-            IconLabel(R.drawable.gh_folder, vm.t("تصفح ملفات المستودع", "Browse repository files"))
-        }
-        if (browsingRepo) RepoBrowser(vm) { browsingRepo = false }
         if (!vm.newRepo && vm.repo.isNotBlank()) RepoZipButton(vm)
         if (!vm.newRepo && vm.repo.isNotBlank()) ManageButtons(vm)
         if (!vm.newRepo) vm.repoInfo?.let { DeleteRepoButton(vm, it.fullName) }
@@ -500,11 +495,16 @@ private fun Repository(vm: MainViewModel) {
 private fun ZipFile(vm: MainViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::loadZip) }
     val storage = rememberStorageAccess()
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) FileChooser(
+        vm, setOf("zip"), multiple = false, onDismiss = { choosing = false },
+        onSystem = { choosing = false; picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+    ) { files -> choosing = false; vm.loadZip(android.net.Uri.fromFile(files.first())) }
     Section(vm.t("ملف المشروع (ZIP)", "Project file (ZIP)"), R.drawable.gh_zip) {
         OutlinedButton(
             onClick = {
                 if (!storage.granted) vm.askStorage = true
-                else picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                else choosing = true
             },
             enabled = !vm.busy, modifier = Modifier.fillMaxWidth(),
         ) { IconLabel(R.drawable.gh_zip, vm.zipName ?: vm.t("اختر ملف .zip", "Choose a .zip file")) }
@@ -578,10 +578,15 @@ private fun ExtraFiles(vm: MainViewModel) {
     val storage = rememberStorageAccess()
     var browsing by remember { mutableStateOf(false) }
     if (browsing) FolderBrowser(vm, onDismiss = { browsing = false }) { browsing = false; vm.addDirectory(it) }
+    var choosingFiles by remember { mutableStateOf(false) }
+    if (choosingFiles) FileChooser(
+        vm, emptySet(), multiple = true, onDismiss = { choosingFiles = false },
+        onSystem = { choosingFiles = false; filePicker.launch(arrayOf("*/*")) },
+    ) { files -> choosingFiles = false; vm.addFiles(files.map { android.net.Uri.fromFile(it) }) }
     Section(vm.t("إضافة ملفات ومجلدات", "Add files and folders"), R.drawable.gh_file_added) {
         Text(vm.t("وحدها أو مع ملف zip.", "On their own or with the zip."), color = muted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { if (storage.granted) filePicker.launch(arrayOf("*/*")) else vm.askStorage = true }, enabled = enabled, modifier = Modifier.weight(1f)) {
+            OutlinedButton(onClick = { if (storage.granted) choosingFiles = true else vm.askStorage = true }, enabled = enabled, modifier = Modifier.weight(1f)) {
                 IconLabel(R.drawable.gh_file_added, vm.t("ملفات", "Files"))
             }
             OutlinedButton(onClick = { if (storage.granted) browsing = true else vm.askStorage = true }, enabled = enabled, modifier = Modifier.weight(1f)) {

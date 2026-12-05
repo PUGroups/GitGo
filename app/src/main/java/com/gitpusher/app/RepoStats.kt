@@ -107,8 +107,9 @@ fun RepoStats(vm: MainViewModel, info: RepoInfo) {
 
     document?.let { (title, text) ->
         Sheet(title, { document = null }, vm.t("إغلاق", "Close")) {
+            if (title == "Readme") Markdown(text, withoutHtml = true)
             // Isolated so that English text keeps its direction in the Arabic layout.
-            text.lines().forEach { Text("⁨$it⁩", fontSize = 12.sp) }
+            else text.lines().forEach { Text("⁨$it⁩", fontSize = 12.sp) }
         }
     }
 }
