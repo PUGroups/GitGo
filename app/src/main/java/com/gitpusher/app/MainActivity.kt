@@ -122,7 +122,7 @@ private enum class AppTab(@DrawableRes val icon: Int, val ar: String, val en: St
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Screen(vm: MainViewModel) {
-    var confirmForce by remember { mutableStateOf(false) }
+    var confirmPush by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(AppTab.REPO) }
     val signedIn = vm.login != null
     // The bar is hidden while typing, so it does not take space above the keyboard.
@@ -153,7 +153,7 @@ private fun Screen(vm: MainViewModel) {
                         ExtraFiles(vm)
                         if (vm.hasFiles) Method(vm)
                     }
-                    AppTab.PUSH -> PushPage(vm, onOpen = { tab = it }, onForce = { confirmForce = true })
+                    AppTab.PUSH -> PushPage(vm, onOpen = { tab = it }, onConfirm = { confirmPush = true })
                     AppTab.ACTIONS -> Page { ActionsScreen(vm) }
                     AppTab.EDIT -> EditorScreen(vm)
                 }
@@ -187,13 +187,34 @@ private fun Screen(vm: MainViewModel) {
         confirm = vm.t("منح الإذن", "Grant"), onConfirm = { vm.askStorage = false; storage.request() },
         cancel = vm.t("لاحقًا", "Later"), onDismiss = { vm.askStorage = false },
     )
-    if (confirmForce) AppDialog(
-        icon = R.drawable.gh_alert, tone = Color(0xFFF5A524),
-        title = vm.t("رفع إجباري", "Force push"),
-        message = vm.t("سيمسح هذا تاريخ الفرع ولا يمكن التراجع عنه. متابعة؟", "This erases the branch history and cannot be undone. Continue?"),
-        confirm = vm.t("متابعة", "Continue"), onConfirm = { confirmForce = false; vm.push() },
-        cancel = vm.t("إلغاء", "Cancel"), onDismiss = { confirmForce = false },
-    )
+    if (confirmPush) {
+        val force = vm.hasZip && vm.mode == Mode.FORCE
+        val typed = vm.repo.trim().removePrefix("https://github.com/").trimEnd('/').removeSuffix(".git")
+        val target = if ('/' in typed) typed else "${vm.login.orEmpty()}/$typed"
+        val count = (vm.fileList?.files?.size ?: 0) + vm.added.size
+        // Each value is isolated so that it keeps its direction inside Arabic text.
+        fun ltr(text: String) = "\u2066$text\u2069"
+        val lines = buildList {
+            add(vm.t("المستودع: ", "Repository: ") + ltr(target))
+            add(vm.t("الفرع: ", "Branch: ") + ltr(vm.branch.trim().ifEmpty { "main" }))
+            if (count > 0) add(vm.t("عدد الملفات: ", "Files: ") + count)
+            if (vm.sendTag) add(vm.t("التاغ: ", "Tag: ") + ltr(vm.tag.trim()))
+            add("")
+            if (vm.newRepo) add(vm.t("سيُنشأ مستودع جديد.", "A new repository will be created."))
+            if (force) add(vm.t("رفع إجباري: يُمسح تاريخ الفرع ولا يمكن التراجع!", "Force push: the branch history is erased and cannot be undone!"))
+            else if (vm.deleteMissing && vm.hasZip) add(vm.t("تُحذف من المستودع الملفات غير الموجودة في zip!", "Files missing from the zip are deleted from the repository!"))
+            else if (count > 0) add(vm.t("الملفات التي تحمل الاسم نفسه ستُستبدل.", "Files with the same name will be replaced."))
+            add(vm.t("تأكد من اسم المستودع قبل المتابعة.", "Check the repository name before you continue."))
+        }
+        val risky = force || (vm.deleteMissing && vm.hasZip)
+        AppDialog(
+            icon = R.drawable.gh_alert, tone = if (risky) MaterialTheme.colorScheme.error else Color(0xFFF5A524),
+            title = if (force) vm.t("رفع إجباري", "Force push") else vm.t("تأكيد الرفع", "Confirm upload"),
+            message = lines.joinToString("\n"),
+            confirm = vm.t("ارفع", "Upload"), onConfirm = { confirmPush = false; vm.push() },
+            cancel = vm.t("إلغاء", "Cancel"), onDismiss = { confirmPush = false },
+        )
+    }
     vm.error?.let { message ->
         AppDialog(
             icon = R.drawable.gh_alert, tone = MaterialTheme.colorScheme.error,
@@ -212,7 +233,7 @@ private fun Page(scroll: ScrollState = rememberScrollState(), content: @Composab
 }
 
 @Composable
-private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onForce: () -> Unit) {
+private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onConfirm: () -> Unit) {
     val scroll = rememberScrollState()
     val focus = LocalFocusManager.current
     // Show the progress bar and console when an operation starts, and the result links when it ends.
@@ -256,7 +277,7 @@ private fun PushPage(vm: MainViewModel, onOpen: (AppTab) -> Unit, onForce: () ->
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { IconLabel(R.drawable.gh_eye, vm.t("معاينة", "Preview")) }
             Button(
-                onClick = { if (vm.hasZip && vm.mode == Mode.FORCE) onForce() else vm.push() },
+                onClick = onConfirm,
                 enabled = ready, modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 when {
