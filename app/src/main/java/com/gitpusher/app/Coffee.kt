@@ -37,9 +37,9 @@ import androidx.compose.ui.window.Dialog
 /** Your PayPal.me link, e.g. "https://paypal.me/yourname". The PayPal card stays hidden while empty. */
 private const val PAYPAL_URL = ""
 
-private enum class Provider(val title: String, val color: Color, val logoName: String) {
-    REDOTPAY("RedotPay", Color(0xFFD7263D), "logo_redotpay"),
-    BINANCE("Binance", Color(0xFFB7860B), "logo_binance"),
+private enum class Provider(val title: String, val color: Color, val logoName: String, val domain: String) {
+    REDOTPAY("RedotPay", Color(0xFFD7263D), "logo_redotpay", "redotpay.com"),
+    BINANCE("Binance", Color(0xFFB7860B), "logo_binance", "binance.com"),
 }
 
 /** [network] is null for an account ID. [tab] is the short label of the selector. */
@@ -67,7 +67,9 @@ fun CoffeeButton(vm: MainViewModel) {
             .clickable { open = true }.padding(14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(48.dp).background(ink, CircleShape), contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_cup, coffee, 26.dp) }
+        Box(Modifier.size(48.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
+            SiteIcon("buymeacoffee.com", "Buy Me a Coffee", Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))) { Glyph(R.drawable.ic_cup, ink, 26.dp) }
+        }
         Column(Modifier.weight(1f)) {
             Text(vm.t("اشترِ لي قهوة", "Buy me a coffee"), color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Text("RedotPay · Binance", color = ink.copy(alpha = 0.75f), fontSize = 12.sp)
@@ -78,15 +80,17 @@ fun CoffeeButton(vm: MainViewModel) {
 
 /**
  * The provider's logo, taken from res/drawable-nodpi/logo_redotpay.png or logo_binance.png when the
- * file is there (use the official brand kit). Otherwise a plain letter badge.
+ * file is there (use the official brand kit). Otherwise the website's icon, or a letter badge offline.
  */
 @Composable
 private fun ProviderLogo(provider: Provider) {
     val context = LocalContext.current
     val id = remember(provider) { context.resources.getIdentifier(provider.logoName, "drawable", context.packageName) }
     if (id != 0) Image(painterResource(id), contentDescription = provider.title, modifier = Modifier.size(40.dp))
-    else Box(Modifier.size(40.dp).background(provider.color, CircleShape), contentAlignment = Alignment.Center) {
-        Text(provider.title.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+    else SiteIcon(provider.domain, provider.title, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))) {
+        Box(Modifier.size(40.dp).background(provider.color, CircleShape), contentAlignment = Alignment.Center) {
+            Text(provider.title.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
     }
 }
 
@@ -101,7 +105,7 @@ private fun CoffeeDialog(vm: MainViewModel, onClose: () -> Unit) {
         Surface(shape = RoundedCornerShape(28.dp), color = scheme.surface) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Glyph(R.drawable.ic_cup, coffee, 26.dp)
+                    SiteIcon("buymeacoffee.com", "Buy Me a Coffee", Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))) { Glyph(R.drawable.ic_cup, coffee, 26.dp) }
                     Text(vm.t("ادعم GitGoUp", "Support GitGoUp"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
                 Column(
