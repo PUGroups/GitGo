@@ -294,8 +294,9 @@ fun ActionsScreen(vm: MainViewModel) {
             Text("${release.label} · ${release.tag}", color = muted, fontSize = 12.sp)
             if (release.body.isNotBlank()) {
                 var expanded by remember(release.id) { mutableStateOf(false) }
-                // Folded to a few lines of height until asked for.
-                Box(Modifier.fillMaxWidth().then(if (expanded) Modifier else Modifier.heightIn(max = 120.dp)).clipToBounds()) {
+                // Folded, the notes scroll inside their own box; the page moves on at either end.
+                val scroll = rememberScrollState()
+                Box(Modifier.fillMaxWidth().then(if (expanded) Modifier else Modifier.heightIn(max = 220.dp).clipToBounds().verticalScroll(scroll))) {
                     Markdown(release.body)
                 }
                 TextButton(onClick = { expanded = !expanded }) {
