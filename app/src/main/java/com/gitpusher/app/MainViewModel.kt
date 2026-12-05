@@ -189,6 +189,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { signIn(clean) }
     }
 
+    /** An encrypted export waiting for the user to choose where to save it. */
+    var exportData: ByteArray? = null
+
+    /** What an export contains, or null when not signed in. */
+    fun connectionText(): String? = token?.let {
+        com.google.gson.Gson().toJson(mapOf("token" to it, "repo" to repo, "branch" to branch, "favorites" to favorites.toList()))
+    }
+
+    /** Applies an imported connection and signs in with it. False if the content is not usable. */
+    fun importConnection(text: String): Boolean {
+        val json = try { com.google.gson.JsonParser.parseString(text).asJsonObject } catch (e: Exception) { return false }
+        val value = json.get("token")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+        if (value.isEmpty() || value.any { it.code !in 33..126 } || signingIn) return false
+        runCatching {
+            json.get("favorites")?.asJsonArray?.forEach { val name = it.asString; if (name !in favorites) toggleFavorite(name) }
+            json.get("repo")?.asString?.takeIf { it.isNotBlank() }?.let { repo = it; plan = null }
+            json.get("branch")?.asString?.takeIf { it.isNotBlank() }?.let { branch = it }
+            prefs.edit().putString("repo", repo).putString("branch", branch).apply()
+        }
+        signInWithToken(value)
+        return true
+    }
+
     fun retrySignIn() { store.load()?.let { viewModelScope.launch { signIn(it) } } }
 
     fun loadRepos() {
@@ -325,7 +348,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (files.isEmpty()) error = t("لا توجد ملفات لإضافتها", "No files to add")
                 else if (queue.isEmpty()) commit(merged)
                 else conflict = AddConflict(merged, queue)
-            } catch (e: Exception) { error = e.message
+            } catch (e: Exception) { error = readError(e)
             } catch (e: OutOfMemoryError) { error = t("نفدت ذاكرة الجهاز", "Out of memory")
             } finally { reading = false }
         }
@@ -382,6 +405,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val value = token ?: throw IOException(t("سجل الدخول أولًا", "Sign in first"))
         val target = parseRepo(repo, login.orEmpty()) ?: throw IOException(t("أدخل المستودع بصيغة owner/name", "Enter the repository as owner/name"))
         return io { block(GitHubApi(transport, value), "/repos/${target.first}/${target.second}") }
+    }
+
+    val editor = EditorState()
+
+    /** True while the app should ask for the storage permission again. */
+    var askStorage by mutableStateOf(false)
+
+    /** Android and the user can take the permission away between two uses of the app. */
+    fun checkStorage() {
+        storageChecks++
+        val granted = hasStorageAccess(getApplication())
+        val had = prefs.getBoolean("had_storage", false)
+        if (granted) askStorage = false
+        else if (had) askStorage = true
+        // Remembered as false after asking once, so "Later" is not asked again on every return.
+        if (granted != had) prefs.edit().putBoolean("had_storage", granted).apply()
+    }
+
+    /** A readable message for a file that could not be opened; asks for the permission if it is missing. */
+    private fun readError(e: Exception): String? {
+        if (e !is SecurityException) return e.message
+        if (!hasStorageAccess(getApplication())) { askStorage = true; return null }
+        return t(
+            "رفض النظام قراءة هذا الملف. اختره من جديد من التخزين الداخلي أو مجلده، لا من قائمة الملفات الأخيرة.",
+            "Android refused to read this file. Pick it again from internal storage or its folder, not from Recent.",
+        )
+    }
+
+    /** "owner/name" of the connected repository, or null with the reason shown. */
+    fun repoName(): String? = parseRepo(repo, login.orEmpty())?.let { "${it.first}/${it.second}" }
+        ?: run { error = t("أدخل المستودع بصيغة owner/name", "Enter the repository as owner/name"); null }
+
+    suspend fun <T> withApi(block: (GitHubApi) -> T): T {
+        val value = token ?: throw IOException(t("سجل الدخول أولًا", "Sign in first"))
+        return io { block(GitHubApi(transport, value)) }
     }
 
     val favorites = mutableStateListOf<String>().apply {
@@ -538,7 +596,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 entries = parsed; zipName = name; refreshFiles()
             } catch (e: Exception) {
-                entries = emptyList(); zipName = null; fileList = null; error = e.message
+                entries = emptyList(); zipName = null; fileList = null; error = readError(e)
             } catch (e: OutOfMemoryError) {
                 entries = emptyList(); zipName = null; fileList = null; error = t("الملف كبير جدًا على ذاكرة الجهاز", "The zip is too large for this device")
             }

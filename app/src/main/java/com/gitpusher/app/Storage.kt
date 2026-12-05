@@ -26,7 +26,10 @@ import java.io.File
 
 class StorageAccess(val granted: Boolean, val request: () -> Unit)
 
-private fun hasStorageAccess(context: Context) =
+/** Raised every time the app comes back to the screen, so permissions are read again. */
+internal var storageChecks by mutableStateOf(0)
+
+internal fun hasStorageAccess(context: Context) =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
     else context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
@@ -34,7 +37,7 @@ private fun hasStorageAccess(context: Context) =
 @Composable
 fun rememberStorageAccess(): StorageAccess {
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(hasStorageAccess(context)) }
+    var granted by remember(storageChecks) { mutableStateOf(hasStorageAccess(context)) }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { granted = hasStorageAccess(context) }
     val dialog = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = hasStorageAccess(context) }
     return StorageAccess(granted) {

@@ -25,7 +25,7 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 - 🔀 **Pull requests:** list, approve and merge
 - ✏️ **Edit repository details:** About, website and topics
 - ⭐ **Repository stats:** Readme, license, activity, stars, watch and forks
-- ⬇️ **Download build artifacts**, delete workflow runs and tags
+- ⬇️ **Download build artifacts**, delete workflow runs, releases and tags
 - 🔁 **Re-run builds** and edit release titles and notes
 - 🔔 **Build notifications** when GitHub Actions finishes
 - ⭐ **Favorite repositories** for one-tap switching
@@ -33,6 +33,9 @@ No computer and no Git commands: pick your files, choose a repository, and push.
 - 📥 **Choose a download folder** for build artifacts and release files
 - ⏯️ **Download manager:** progress in the header and notifications, stop, retry and open
 - 🧯 **Failure log**: errors and yellow warnings of a workflow run with line numbers, ready to copy
+- 🔐 **Export and import the connection** as a password encrypted file
+- ✏️ **Code editor**: syntax colours, line numbers, word wrap, search and replace, and commit
+- 📝 **Release notes preview**: see the Markdown as you write it
 - ⬆️ **Background upload** with progress and result notifications, and upload again after a failure
 - 📦 **Download a repository as ZIP** into any folder
 - ⚡ **Faster downloads**: four connections, resume after a lost connection, speed shown, browser fallback

@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -274,10 +275,33 @@ fun ActionsScreen(vm: MainViewModel) {
         ItemCard {
             TextButton(onClick = { uri.openUri(release.url) }) { IconLabel(R.drawable.gh_tag, release.title) }
             Text("${release.label} · ${release.tag}", color = muted, fontSize = 12.sp)
-            if (release.body.isNotBlank()) Text(release.body, fontSize = 12.sp, maxLines = 4)
+            if (release.body.isNotBlank()) {
+                var expanded by remember(release.id) { mutableStateOf(false) }
+                // Folded to a few lines of height until asked for.
+                Box(Modifier.fillMaxWidth().then(if (expanded) Modifier else Modifier.heightIn(max = 120.dp)).clipToBounds()) {
+                    Markdown(release.body)
+                }
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) vm.t("إخفاء", "Show less") else vm.t("عرض الوصف كاملًا", "Show all notes"))
+                }
+            }
             FilledTonalButton(onClick = { editing = release }, modifier = Modifier.fillMaxWidth()) {
                 Text(vm.t("تعديل العنوان والوصف", "Edit title and notes"))
             }
+            FilledTonalButton(
+                onClick = {
+                    deletion = Deletion(
+                        vm.t("حذف الإصدار", "Delete release"),
+                        "\u2066${release.title}\u2069\n" + vm.t(
+                            "يُحذف الإصدار وملفاته المرفقة نهائيًا. يبقى التاغ \u2066${release.tag}\u2069.",
+                            "The release and its attached files are deleted for good. The tag ${release.tag} stays.",
+                        ),
+                        "releases/${release.id}",
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = danger.copy(alpha = 0.12f), contentColor = danger),
+            ) { IconLabel(R.drawable.gh_x, vm.t("حذف الإصدار", "Delete release")) }
             release.assets.forEach { (name, id) ->
                 OutlinedButton(onClick = { save(name, "releases/assets/$id", "application/octet-stream") }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_file, name) }
             }
@@ -498,7 +522,7 @@ private fun EditReleaseDialog(vm: MainViewModel, release: ReleaseItem, onSaved: 
     val scope = rememberCoroutineScope()
     Sheet(vm.t("تعديل الإصدار", "Edit release") + " \u2066${release.tag}\u2069", onClose, vm.t("إلغاء", "Cancel")) {
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text(vm.t("العنوان", "Title")) }, singleLine = true)
-        OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text(vm.t("الوصف", "Notes")) }, minLines = 6)
+        NotesField(vm, notes, { notes = it }, vm.t("الوصف", "Notes"), lines = 6)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(

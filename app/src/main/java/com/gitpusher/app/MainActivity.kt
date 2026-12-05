@@ -74,6 +74,11 @@ private val accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        vm.checkStorage()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -110,6 +115,7 @@ private enum class AppTab(@DrawableRes val icon: Int, val ar: String, val en: St
     REPO(R.drawable.gh_repo, "المستودع", "Repo"),
     FILES(R.drawable.gh_file_added, "الملفات", "Files"),
     PUSH(R.drawable.gh_upload, "الرفع", "Push"),
+    EDIT(R.drawable.gh_file, "المحرر", "Editor"),
     ACTIONS(R.drawable.gh_commit, "البناء", "Actions"),
 }
 
@@ -125,7 +131,8 @@ private fun Screen(vm: MainViewModel) {
     BackHandler(enabled = signedIn && tab != AppTab.REPO) { tab = AppTab.REPO }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { Header(vm) }
+        // The editor needs the height while the keyboard is open.
+        if (!(typing && tab == AppTab.EDIT && signedIn)) Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { Header(vm) }
         Box(Modifier.weight(1f)) {
             if (!signedIn) Page {
                 SavedSession(vm)
@@ -147,6 +154,7 @@ private fun Screen(vm: MainViewModel) {
                     }
                     AppTab.PUSH -> PushPage(vm, onOpen = { tab = it }, onForce = { confirmForce = true })
                     AppTab.ACTIONS -> Page { ActionsScreen(vm) }
+                    AppTab.EDIT -> EditorScreen(vm)
                 }
             }
         }
@@ -167,6 +175,17 @@ private fun Screen(vm: MainViewModel) {
         }
     }
     ConflictHost(vm)
+    val storage = rememberStorageAccess()
+    if (vm.askStorage && !storage.granted) AppDialog(
+        icon = R.drawable.gh_key, tone = Color(0xFFF5A524),
+        title = vm.t("إذن التخزين مطلوب", "Storage access needed"),
+        message = vm.t(
+            "الإذن غير ممنوح، ربما أزاله النظام تلقائيًا. امنحه من جديد، ثم أعد اختيار الملف.\nولمنع إزالته: معلومات التطبيق، ثم أوقف خيار إزالة الأذونات عند عدم استخدام التطبيق.",
+            "The permission is missing, Android may have removed it. Grant it again, then pick the file again.\nTo keep it: in App info, turn off removing permissions when the app is unused.",
+        ),
+        confirm = vm.t("منح الإذن", "Grant"), onConfirm = { vm.askStorage = false; storage.request() },
+        cancel = vm.t("لاحقًا", "Later"), onDismiss = { vm.askStorage = false },
+    )
     if (confirmForce) AppDialog(
         icon = R.drawable.gh_alert, tone = Color(0xFFF5A524),
         title = vm.t("رفع إجباري", "Force push"),
@@ -263,7 +282,7 @@ private fun SummaryRow(@DrawableRes icon: Int, text: String, onClick: () -> Unit
 }
 
 @Composable
-private fun Section(title: String, @DrawableRes icon: Int, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, @DrawableRes icon: Int, content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -330,6 +349,7 @@ private fun Account(vm: MainViewModel) {
         LoginOption(vm)
         TokenOption(vm)
     }
+    ConnectionBackup(vm)
 }
 
 @Composable
@@ -538,7 +558,7 @@ private fun TagCard(vm: MainViewModel) {
             Toggle(vm.t("إنشاء Release أيضًا", "Also create a Release"), vm.t("صفحة إصدار بعنوان ووصف", "A release page with title and notes"), vm.makeRelease) { vm.makeRelease = it }
             if (vm.makeRelease) {
                 Field(vm.t("عنوان الإصدار (اختياري)", "Title (optional)"), vm.releaseName, { vm.releaseName = it })
-                Field(vm.t("وصف الإصدار", "Description"), vm.releaseBody, { vm.releaseBody = it }, lines = 5)
+                NotesField(vm, vm.releaseBody, { vm.releaseBody = it }, vm.t("وصف الإصدار", "Description"), lines = 5)
                 Toggle(vm.t("إصدار تجريبي", "Pre-release"), null, vm.prerelease) { vm.prerelease = it }
                 Toggle(vm.t("مسودة", "Draft"), null, vm.draft) { vm.draft = it }
             }
