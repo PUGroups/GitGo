@@ -69,18 +69,22 @@ A fixed key is embedded in `.github/workflows/build.yml`, so updates install ove
 
 Note: pushing files under `.github/workflows` needs a token with the `workflow` scope.
 
-## ☕ Buy me a coffee
+## ☕ Support the project
 
-| Method | Network | Address |
-|---|---|---|
-| RedotPay ID | - | `1835444852` |
-| RedotPay USDT | Tron (TRC20) | `TFnaGWKEeWD4hdv1XdWM3WghK7pAdvQg7h` |
-| RedotPay USDT | Solana | `GmwAUcoYB8QZ14TUx6LaywZ6Z81ZjeZBs9k2VhXqovoU` |
-| Binance UID | - | `842507616` |
-| Binance USDT | TON | `UQA02pjpMsdX6sHBt5XjocTp_EL5Km1V2bKJ-KUD1Rcz-g-J` |
-| Binance USDT | Solana | `6uk8Vx39RK7piSmfuskP7qRQ42LZytoAjfkkDrv747Gp` |
+GitGoUp is free and open source. If it saves you time, a ⭐ on the repository helps a lot, and you can also buy me a coffee:
 
-⚠️ Send USDT only on the network shown.
+| Service | Method | Address or ID | QR |
+|---|---|---|---|
+| RedotPay | RedotPay ID | `1835444852` | <a href="app/src/main/res/drawable-nodpi/qr_redot_id.png">QR</a> |
+| RedotPay | USDT on Tron (TRC20) | `TFnaGWKEeWD4hdv1XdWM3WghK7pAdvQg7h` | <a href="app/src/main/res/drawable-nodpi/qr_redot_trc20.png">QR</a> |
+| RedotPay | USDT on Solana | `GmwAUcoYB8QZ14TUx6LaywZ6Z81ZjeZBs9k2VhXqovoU` | <a href="app/src/main/res/drawable-nodpi/qr_redot_sol.png">QR</a> |
+| Binance | Binance UID | `842507616` | <a href="app/src/main/res/drawable-nodpi/qr_binance_pay.png">QR</a> |
+| Binance | USDT on TON | `UQA02pjpMsdX6sHBt5XjocTp_EL5Km1V2bKJ-KUD1Rcz-g-J` | <a href="app/src/main/res/drawable-nodpi/qr_binance_ton.png">QR</a> |
+| Binance | USDT on Solana | `6uk8Vx39RK7piSmfuskP7qRQ42LZytoAjfkkDrv747Gp` | <a href="app/src/main/res/drawable-nodpi/qr_binance_sol.png">QR</a> |
+
+> ⚠️ Send **USDT only**, and only on the network shown. Money sent on the wrong network cannot be recovered. Compare the first and last characters after pasting.
+
+🐞 Bug reports, ideas and pull requests are support too.
 
 ## 📄 Credits and license
 
