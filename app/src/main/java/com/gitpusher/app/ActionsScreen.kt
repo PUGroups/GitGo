@@ -140,6 +140,9 @@ fun ActionsScreen(vm: MainViewModel) {
     var logOf by remember(vm.repo) { mutableStateOf<RunItem?>(null) }
     var editing by remember(vm.repo) { mutableStateOf<ReleaseItem?>(null) }
     var rerunning by remember { mutableStateOf(false) }
+    // GitHub's lists can lag behind a change for a moment, so the change is also applied here.
+    val removed = remember(vm.repo) { mutableStateListOf<String>() }
+    val edited = remember(vm.repo) { mutableStateMapOf<Long, Pair<String, String>>() }
     var deletion by remember { mutableStateOf<Deletion?>(null) }
     // Artifacts of the runs the user opened.
     val artifacts = remember(vm.repo) { mutableStateMapOf<Long, List<Artifact>>() }
@@ -188,9 +191,14 @@ fun ActionsScreen(vm: MainViewModel) {
             if (again) delay(8000)
         } while (again)
     }
+    // Fetches now, and once more after GitHub has caught up.
+    fun refresh() {
+        attempt++
+        scope.launch { delay(4000); attempt++ }
+    }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val danger = MaterialTheme.colorScheme.error
-    Button(onClick = { attempt++ }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+    Button(onClick = { removed.clear(); edited.clear(); attempt++ }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
         IconLabel(R.drawable.gh_sync, vm.t("تحديث", "Refresh"))
     }
     DownloadCard(vm, storage)
@@ -211,7 +219,16 @@ fun ActionsScreen(vm: MainViewModel) {
         }
     }
 
-    val snapshot = data ?: return
+    val loaded = data ?: return
+    val snapshot = Snapshot(
+        loaded.runs.filterNot { "actions/runs/${it.id}" in removed },
+        loaded.lines, loaded.running,
+        loaded.releases.filterNot { "releases/${it.id}" in removed }.map { r ->
+            val change = edited[r.id]
+            if (change == null) r else ReleaseItem(r.id, change.second, change.first.ifEmpty { r.tag }, r.tag, r.url, r.label, r.assets)
+        },
+        loaded.tags.filterNot { "git/refs/tags/" + it.split('/').joinToString("/") { part -> Uri.encode(part) } in removed },
+    )
     Text(vm.t("العمليات", "Workflow runs") + " (${snapshot.runs.size})", fontSize = 18.sp, fontWeight = FontWeight.Bold)
     snapshot.runs.forEach { run ->
         ItemCard {
@@ -331,7 +348,7 @@ fun ActionsScreen(vm: MainViewModel) {
     }
 
     logOf?.let { run -> LogDialog(vm, run) { logOf = null } }
-    editing?.let { release -> EditReleaseDialog(vm, release, onSaved = { editing = null; attempt++ }) { editing = null } }
+    editing?.let { release -> EditReleaseDialog(vm, release, onSaved = { title, notes -> edited[release.id] = title to notes; editing = null; refresh() }) { editing = null } }
 
     deletion?.let { target ->
         AppDialog(
@@ -341,7 +358,8 @@ fun ActionsScreen(vm: MainViewModel) {
                 deletion = null
                 act {
                     vm.withRepo { api, base -> api.call("DELETE", "$base/${target.path}") }
-                    attempt++
+                    removed.add(target.path)
+                    refresh()
                 }
             },
             cancel = vm.t("إلغاء", "Cancel"), onDismiss = { deletion = null },
@@ -514,7 +532,7 @@ private fun LogDialog(vm: MainViewModel, run: RunItem, onClose: () -> Unit) {
 }
 
 @Composable
-private fun EditReleaseDialog(vm: MainViewModel, release: ReleaseItem, onSaved: () -> Unit, onClose: () -> Unit) {
+private fun EditReleaseDialog(vm: MainViewModel, release: ReleaseItem, onSaved: (String, String) -> Unit, onClose: () -> Unit) {
     var title by remember(release.id) { mutableStateOf(release.title) }
     var notes by remember(release.id) { mutableStateOf(release.body) }
     var busy by remember { mutableStateOf(false) }
@@ -534,7 +552,7 @@ private fun EditReleaseDialog(vm: MainViewModel, release: ReleaseItem, onSaved: 
                         vm.withRepo { api, base ->
                             api.call("PATCH", "$base/releases/${release.id}", mapOf("name" to title.trim(), "body" to notes))
                         }
-                        onSaved()
+                        onSaved(title.trim(), notes)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
