@@ -2,6 +2,10 @@ package com.gitpusher.app
 
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -136,25 +140,74 @@ private fun commit(vm: MainViewModel, message: String, done: (String) -> Unit) {
     }
 }
 
+/** The whole branch in one request, grouped by folder. Null when GitHub cuts a very large tree short. */
+private suspend fun loadTree(vm: MainViewModel): Map<String, List<RepoEntry>>? {
+    val repo = vm.repoName() ?: return null
+    val branch = vm.branch.trim().ifEmpty { "main" }
+    val json = vm.withApi { api -> api.get("/repos/$repo/git/trees/${encode(branch)}?recursive=1") }
+    if (json["truncated"]?.asBoolean == true) return null
+    return json["tree"].asJsonArray.map { it.asJsonObject }
+        .map { RepoEntry(it["path"].asString.substringAfterLast('/'), it["path"].asString, it["type"].asString == "tree", it["size"]?.asLong ?: 0) }
+        .filter { it.isFolder || it.size >= 0 }
+        .groupBy { it.path.substringBeforeLast('/', "") }
+        .mapValues { (_, list) -> list.sortedWith(compareBy({ !it.isFolder }, { it.name.lowercase() })) }
+}
+
+/** Follows folders that hold nothing but one other folder. */
+private fun deepest(tree: Map<String, List<RepoEntry>>, start: String): String {
+    var path = start
+    while (true) path = tree[path]?.singleOrNull()?.takeIf { it.isFolder }?.path ?: return path
+}
+
+/** The nearest folder above that has something to choose from. */
+private fun above(tree: Map<String, List<RepoEntry>>?, path: String): String {
+    var parent = path.substringBeforeLast('/', "")
+    while (parent.isNotEmpty() && tree?.get(parent)?.singleOrNull()?.isFolder == true) parent = parent.substringBeforeLast('/', "")
+    return parent
+}
+
 @Composable
 private fun FilePicker(vm: MainViewModel, onClose: () -> Unit, onPick: (String) -> Unit) {
     var path by remember { mutableStateOf(vm.editor.path?.substringBeforeLast('/', "").orEmpty()) }
+    var tree by remember { mutableStateOf<Map<String, List<RepoEntry>>?>(null) }
     var entries by remember { mutableStateOf<List<RepoEntry>?>(null) }
+    var loaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableStateOf(0) }
-    LaunchedEffect(path, attempt) {
-        entries = null; error = null
+    LaunchedEffect(attempt) {
+        error = null; loaded = false
         try {
-            entries = vm.listRepo(path)
+            tree = loadTree(vm)
+            tree?.let { if (path !in it) path = "" }
+            if (path.isEmpty()) tree?.let { path = deepest(it, "") }
+            loaded = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
         }
     }
+    LaunchedEffect(path, loaded) {
+        if (!loaded) return@LaunchedEffect
+        val all = tree
+        if (all != null) entries = all[path].orEmpty()
+        else {
+            // Very large repositories are listed one folder at a time.
+            entries = null; error = null
+            try {
+                entries = vm.listRepo(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.javaClass.simpleName
+            }
+        }
+    }
     Sheet(vm.t("اختر ملفًا", "Choose a file"), onClose, vm.t("إغلاق", "Close")) {
-        Text("\u2066${vm.repo} /$path\u2069", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (path.isNotEmpty()) TextButton(onClick = { path = path.substringBeforeLast('/', "") }) {
+        MovingText("${vm.repo} /$path")
+        // At the top of a compacted repository there is nothing above to go to.
+        val up = above(tree, path)
+        if (path.isNotEmpty() && tree?.let { deepest(it, "") } != path) TextButton(onClick = { path = up }) {
             IconLabel(R.drawable.gh_up, vm.t("المجلد الأعلى", "Parent folder"))
         }
         error?.let {
@@ -165,16 +218,31 @@ private fun FilePicker(vm: MainViewModel, onClose: () -> Unit, onPick: (String) 
         entries?.let { list ->
             LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
                 items(list) { entry ->
+                    // A chain of single folders is one row, such as src/main/java.
+                    val target = if (entry.isFolder) tree?.let { deepest(it, entry.path) } ?: entry.path else entry.path
+                    val label = if (path.isEmpty()) target else target.removePrefix("$path/")
                     Row(
-                        Modifier.fillMaxWidth().clickable { if (entry.isFolder) path = entry.path else onPick(entry.path) }.padding(vertical = 11.dp),
+                        Modifier.fillMaxWidth().clickable { if (entry.isFolder) path = target else onPick(entry.path) }.padding(vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Glyph(if (entry.isFolder) R.drawable.gh_folder else R.drawable.gh_file, MaterialTheme.colorScheme.primary, 18.dp)
-                        Text(entry.name, Modifier.weight(1f).padding(horizontal = 10.dp))
+                        Text("⁦$label⁩", Modifier.weight(1f).padding(horizontal = 10.dp))
                     }
                 }
             }
         }
+    }
+}
+
+/** One left-to-right line that scrolls by itself when it does not fit. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MovingText(text: String) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Text(
+            text, Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE), maxLines = 1,
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -259,6 +327,7 @@ fun EditorScreen(vm: MainViewModel) {
                         "⁦${if (state.dirty) "* " else ""}${path.substringAfterLast('/')}⁩",
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
+                    MovingText(path)
                     Text("⁦${state.repo} @ ${state.branch}⁩", fontSize = 11.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(onClick = { committing = true }, enabled = state.dirty && !state.saving) { IconLabel(R.drawable.gh_commit, "Commit") }

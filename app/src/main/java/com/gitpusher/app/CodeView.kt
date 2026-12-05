@@ -10,11 +10,16 @@ import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.EditText
+import android.widget.OverScroller
 import com.gitpusher.app.core.TokenKind
 import com.gitpusher.app.core.findAll
 import com.gitpusher.app.core.highlight
+import kotlin.math.abs
 
 private class CodeSpan(color: Int) : ForegroundColorSpan(color)
 private class FoundSpan(color: Int) : BackgroundColorSpan(color)
@@ -36,6 +41,18 @@ class CodeView(context: Context) : EditText(context) {
     private val number = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF6E7681.toInt(); typeface = Typeface.MONOSPACE; textAlign = Paint.Align.RIGHT }
     private val gutter = Paint().apply { color = 0xFF161B22.toInt() }
     private val paintLater = Runnable { colour() }
+    private var wrapped = true
+    private var applied = false
+    private val scroller = OverScroller(context)
+    private val config = ViewConfiguration.get(context)
+    private var speed: VelocityTracker? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var dragging = false
+    private var sideways = false
+    private var longestLine = -1f
 
     init {
         typeface = Typeface.MONOSPACE
@@ -55,6 +72,7 @@ class CodeView(context: Context) : EditText(context) {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable) {
+                longestLine = -1f
                 if (loading) return
                 onChanged(s.toString())
                 removeCallbacks(paintLater)
@@ -67,11 +85,17 @@ class CodeView(context: Context) : EditText(context) {
         loading = true
         setText(value)
         loading = false
+        longestLine = -1f
+        scroller.forceFinished(true)
         updateGutter()
         colour()
     }
 
     fun wrap(on: Boolean) {
+        if (on == wrapped && applied) return
+        applied = true
+        wrapped = on
+        longestLine = -1f
         setHorizontallyScrolling(!on)
         if (on) scrollTo(0, scrollY)
         requestLayout()
@@ -91,6 +115,75 @@ class CodeView(context: Context) : EditText(context) {
         if (start < 0 || end > (text?.length ?: 0)) return
         setSelection(start, end)
         post { bringPointIntoView(start) }
+    }
+
+    /** How far the text can be moved sideways: the width of the longest line, not just the visible ones. */
+    private fun maxX(): Int {
+        if (wrapped) return 0
+        if (longestLine < 0) longestLine = text?.toString().orEmpty().split('\n').sortedByDescending { it.length }.take(20)
+            .maxOfOrNull { paint.measureText(it.replace("\t", "    ")) } ?: 0f
+        return maxOf(0, (longestLine + totalPaddingLeft + totalPaddingRight - width).toInt())
+    }
+
+    private fun maxY() = maxOf(0, (layout?.height ?: 0) + totalPaddingTop + totalPaddingBottom - height)
+
+    // The platform field scrolls both ways at once and only as far as the visible lines reach. Here a
+    // swipe is locked to the direction it starts in, so sideways stays sideways, with a fling.
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val tracker = speed ?: VelocityTracker.obtain().also { speed = it }
+        tracker.addMovement(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                scroller.forceFinished(true)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                downX = event.x; downY = event.y; lastX = event.x; lastY = event.y
+                dragging = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - downX
+                val dy = event.y - downY
+                // A finger held still first is selecting text: that stays with the platform.
+                val held = event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+                if (!dragging && !held && event.pointerCount == 1 && maxOf(abs(dx), abs(dy)) > config.scaledTouchSlop) {
+                    dragging = true
+                    sideways = !wrapped && abs(dx) > abs(dy)
+                    lastX = event.x; lastY = event.y
+                    val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.onTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                if (dragging) {
+                    if (sideways) scrollTo((scrollX + lastX - event.x).toInt().coerceIn(0, maxX()), scrollY)
+                    else scrollTo(scrollX, (scrollY + lastY - event.y).toInt().coerceIn(0, maxY()))
+                    lastX = event.x; lastY = event.y
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasDragging = dragging
+                dragging = false
+                if (wasDragging && event.actionMasked == MotionEvent.ACTION_UP) {
+                    tracker.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
+                    val vx = if (sideways) -tracker.xVelocity.toInt() else 0
+                    val vy = if (sideways) 0 else -tracker.yVelocity.toInt()
+                    if (maxOf(abs(vx), abs(vy)) > config.scaledMinimumFlingVelocity) {
+                        scroller.fling(scrollX, scrollY, vx, vy, 0, maxOf(maxX(), scrollX), 0, maxOf(maxY(), scrollY))
+                        postInvalidateOnAnimation()
+                    }
+                }
+                tracker.recycle()
+                speed = null
+                if (wasDragging) return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            scrollTo(scroller.currX, scroller.currY)
+            postInvalidateOnAnimation()
+        }
     }
 
     private fun colour() {
