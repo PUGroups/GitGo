@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
 import java.io.File
 
 class StorageAccess(val granted: Boolean, val request: () -> Unit)
@@ -39,7 +41,13 @@ fun rememberStorageAccess(): StorageAccess {
     val context = LocalContext.current
     var granted by remember(storageChecks) { mutableStateOf(hasStorageAccess(context)) }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { granted = hasStorageAccess(context) }
-    val dialog = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = hasStorageAccess(context) }
+    val dialog = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        granted = hasStorageAccess(context)
+        val activity = context as? android.app.Activity
+        if (!allowed && activity?.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE) == false) {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+        }
+    }
     return StorageAccess(granted) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
@@ -52,13 +60,21 @@ fun rememberStorageAccess(): StorageAccess {
     }
 }
 
+/** Shown at the top of the files tab until the permission is granted. */
 @Composable
-fun StorageStatus(vm: MainViewModel, storage: StorageAccess) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    if (storage.granted) Text(vm.t("إذن التخزين ممنوح", "Storage access granted"), color = muted, fontSize = 12.sp)
-    else {
-        Text(vm.t("اختياري: امنح إذن التخزين لاختيار أي مجلد، ومنه Download.", "Optional: allow storage access to pick any folder, including Download."), color = muted, fontSize = 12.sp)
-        TextButton(onClick = storage.request) { IconLabel(R.drawable.gh_key, vm.t("طلب إذن التخزين", "Allow storage access")) }
+fun StorageCard(vm: MainViewModel) {
+    val storage = rememberStorageAccess()
+    if (storage.granted) return
+    val scheme = MaterialTheme.colorScheme
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = scheme.errorContainer, contentColor = scheme.onErrorContainer),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(vm.t("إذن التخزين غير ممنوح", "Storage access is not granted"), fontWeight = FontWeight.Bold)
+            Text(vm.t("أزرار الملفات والتنزيل لا تعمل دونه.", "File and download buttons need it."), fontSize = 13.sp)
+            Button(onClick = storage.request, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_key, vm.t("منح إذن التخزين", "Allow storage access")) }
+        }
     }
 }
 

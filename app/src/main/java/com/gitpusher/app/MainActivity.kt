@@ -148,6 +148,7 @@ private fun Screen(vm: MainViewModel) {
                     }
                     AppTab.REPO -> Page { Repository(vm) }
                     AppTab.FILES -> Page {
+                        StorageCard(vm)
                         ZipFile(vm)
                         ExtraFiles(vm)
                         if (vm.hasFiles) Method(vm)
@@ -180,8 +181,8 @@ private fun Screen(vm: MainViewModel) {
         icon = R.drawable.gh_key, tone = Color(0xFFF5A524),
         title = vm.t("إذن التخزين مطلوب", "Storage access needed"),
         message = vm.t(
-            "الإذن غير ممنوح، ربما أزاله النظام تلقائيًا. امنحه من جديد، ثم أعد اختيار الملف.\nولمنع إزالته: معلومات التطبيق، ثم أوقف خيار إزالة الأذونات عند عدم استخدام التطبيق.",
-            "The permission is missing, Android may have removed it. Grant it again, then pick the file again.\nTo keep it: in App info, turn off removing permissions when the app is unused.",
+            "يحتاجه التطبيق لاختيار الملفات والمجلدات ولحفظ التنزيلات. اضغط منح الإذن، وفعّل السماح، ثم ارجع وأعد العملية.",
+            "The app needs it to pick files and folders and to save downloads. Press Grant, allow access, come back and try again.",
         ),
         confirm = vm.t("منح الإذن", "Grant"), onConfirm = { vm.askStorage = false; storage.request() },
         cancel = vm.t("لاحقًا", "Later"), onDismiss = { vm.askStorage = false },
@@ -498,9 +499,13 @@ private fun Repository(vm: MainViewModel) {
 @Composable
 private fun ZipFile(vm: MainViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::loadZip) }
+    val storage = rememberStorageAccess()
     Section(vm.t("ملف المشروع (ZIP)", "Project file (ZIP)"), R.drawable.gh_zip) {
         OutlinedButton(
-            onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+            onClick = {
+                if (!storage.granted) vm.askStorage = true
+                else picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            },
             enabled = !vm.busy, modifier = Modifier.fillMaxWidth(),
         ) { IconLabel(R.drawable.gh_zip, vm.zipName ?: vm.t("اختر ملف .zip", "Choose a .zip file")) }
         if (vm.zipName != null) TextButton(onClick = vm::clearZip, enabled = !vm.busy) { IconLabel(R.drawable.gh_x, vm.t("إزالة ملف zip", "Remove zip")) }
@@ -569,7 +574,6 @@ private fun TagCard(vm: MainViewModel) {
 @Composable
 private fun ExtraFiles(vm: MainViewModel) {
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addFiles(it) }
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::addFolder) }
     val enabled = !vm.busy && !vm.reading
     val storage = rememberStorageAccess()
     var browsing by remember { mutableStateOf(false) }
@@ -577,14 +581,13 @@ private fun ExtraFiles(vm: MainViewModel) {
     Section(vm.t("إضافة ملفات ومجلدات", "Add files and folders"), R.drawable.gh_file_added) {
         Text(vm.t("وحدها أو مع ملف zip.", "On their own or with the zip."), color = muted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }, enabled = enabled, modifier = Modifier.weight(1f)) {
+            OutlinedButton(onClick = { if (storage.granted) filePicker.launch(arrayOf("*/*")) else vm.askStorage = true }, enabled = enabled, modifier = Modifier.weight(1f)) {
                 IconLabel(R.drawable.gh_file_added, vm.t("ملفات", "Files"))
             }
-            OutlinedButton(onClick = { if (storage.granted) browsing = true else folderPicker.launch(null) }, enabled = enabled, modifier = Modifier.weight(1f)) {
+            OutlinedButton(onClick = { if (storage.granted) browsing = true else vm.askStorage = true }, enabled = enabled, modifier = Modifier.weight(1f)) {
                 IconLabel(R.drawable.gh_folder, vm.t("مجلد", "Folder"))
             }
         }
-        StorageStatus(vm, storage)
         if (vm.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
         Field(vm.t("المجلد الوجهة في المستودع (اختياري)", "Destination folder in repository (optional)"), vm.addedFolder, vm::editFolder)
         var browsingRepo by remember { mutableStateOf(false) }

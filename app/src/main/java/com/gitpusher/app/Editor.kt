@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -176,6 +178,25 @@ private fun FilePicker(vm: MainViewModel, onClose: () -> Unit, onPick: (String) 
     }
 }
 
+/** One toolbar tile: icon above label, filled when its option is on. */
+@Composable
+private fun RowScope.Tool(icon: Int, label: String, enabled: Boolean = true, selected: Boolean = false, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val tone = when {
+        !enabled -> scheme.outline
+        selected -> scheme.onPrimary
+        else -> scheme.primary
+    }
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (selected && enabled) scheme.primary else scheme.surface)
+            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Glyph(icon, tone, 18.dp)
+        Text(label, color = tone, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
 @Composable
 fun EditorScreen(vm: MainViewModel) {
     val state = vm.editor
@@ -204,63 +225,92 @@ fun EditorScreen(vm: MainViewModel) {
     }
     fun leave(action: () -> Unit) { if (state.dirty) discard = action else action() }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(onClick = { if (vm.repo.isBlank()) vm.error = vm.t("اختر مستودعًا من تبويب المستودع أولًا", "Choose a repository in the Repo tab first") else leave { picking = true } }) {
-                IconLabel(R.drawable.gh_folder, vm.t("فتح", "Open"))
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val path = state.path
+        // Five equal tiles that always fit, so none is scrolled out of sight.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tool(R.drawable.gh_folder, vm.t("فتح", "Open")) {
+                if (vm.repo.isBlank()) vm.error = vm.t("اختر مستودعًا من تبويب المستودع أولًا", "Choose a repository in the Repo tab first")
+                else leave { picking = true }
             }
-            if (state.path != null) {
-                Button(onClick = { committing = true }, enabled = state.dirty && !state.saving) { IconLabel(R.drawable.gh_commit, "Commit") }
-                FilterChip(selected = searching, onClick = { searching = !searching; if (!searching) view?.search("", true) }, label = { Text(vm.t("بحث", "Search")) })
-                FilterChip(selected = state.wrap, onClick = { state.wrap = !state.wrap }, label = { Text(vm.t("التفاف", "Wrap")) })
-                TextButton(onClick = { if (state.history.isNotEmpty()) state.set(state.history.removeAt(state.history.lastIndex)) }) {
-                    Text(vm.t("تراجع", "Undo"))
-                }
-                TextButton(onClick = { leave { state.close(); searching = false } }) { Text(vm.t("إغلاق", "Close")) }
+            Tool(R.drawable.gh_search, vm.t("بحث", "Search"), enabled = path != null, selected = searching) {
+                searching = !searching
+                if (!searching) view?.search("", true)
             }
+            Tool(R.drawable.gh_wrap, vm.t("التفاف", "Wrap"), enabled = path != null, selected = state.wrap) { state.wrap = !state.wrap }
+            Tool(R.drawable.gh_undo, vm.t("تراجع", "Undo"), enabled = path != null) {
+                if (state.history.isNotEmpty()) state.set(state.history.removeAt(state.history.lastIndex))
+            }
+            Tool(R.drawable.gh_x, vm.t("إغلاق", "Close"), enabled = path != null) { leave { state.close(); searching = false } }
         }
         if (state.loading || state.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-        val path = state.path
         if (path == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(vm.t("افتح ملفًا من المستودع لتعديله", "Open a repository file to edit it"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(vm.t("افتح ملفًا من المستودع لتعديله", "Open a repository file to edit it"), color = scheme.onSurfaceVariant)
             }
         } else {
-            Text(
-                "\u2066${if (state.dirty) "* " else ""}$path  (${state.repo} @ ${state.branch})\u2069",
-                fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
-            )
-            if (searching) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(query, { query = it; current = 0; view?.search(it, !matchCase) }, Modifier.weight(1f), singleLine = true, label = { Text(vm.t("بحث", "Find")) })
-                    OutlinedTextField(replacement, { replacement = it }, Modifier.weight(1f), singleLine = true, label = { Text(vm.t("استبدال بـ", "Replace")) })
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(scheme.surface).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "⁦${if (state.dirty) "* " else ""}${path.substringAfterLast('/')}⁩",
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("⁦${state.repo} @ ${state.branch}⁩", fontSize = 11.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                    val count = remember(query, matchCase, state.edits) { findAll(state.text, query, !matchCase).size }
-                    Text(if (count == 0) "0" else "${minOf(current + 1, count)}/$count", Modifier.padding(horizontal = 6.dp), fontSize = 12.sp)
-                    TextButton(onClick = { go(-1) }) { Text(vm.t("السابق", "Prev")) }
-                    TextButton(onClick = { go(1) }) { Text(vm.t("التالي", "Next")) }
-                    TextButton(onClick = {
-                        val found = find()
-                        if (found.isEmpty()) return@TextButton
-                        current = current.coerceIn(0, found.lastIndex)
-                        val at = found[current]
-                        state.remember(state.text, always = true)
-                        state.set(state.text.replaceRange(at, at + query.length, replacement))
-                        // Continue after the replaced text, even if it contains the search term.
-                        val after = find()
-                        current = after.indexOfFirst { it >= at + replacement.length }.coerceAtLeast(0)
-                    }) { Text(vm.t("استبدال", "Replace")) }
-                    TextButton(onClick = {
-                        val found = find()
-                        if (found.isEmpty()) return@TextButton
-                        state.remember(state.text, always = true)
-                        state.set(state.text.replace(query, replacement, ignoreCase = !matchCase))
-                        current = 0
-                        Toast.makeText(context, vm.t("استُبدل: ", "Replaced: ") + found.size, Toast.LENGTH_SHORT).show()
-                    }) { Text(vm.t("استبدال الكل", "Replace all")) }
-                    FilterChip(selected = matchCase, onClick = { matchCase = !matchCase; current = 0; view?.search(query, !matchCase) }, label = { Text("Aa") })
+                Button(onClick = { committing = true }, enabled = state.dirty && !state.saving) { IconLabel(R.drawable.gh_commit, "Commit") }
+            }
+            if (searching) {
+                val count = remember(query, matchCase, state.edits) { findAll(state.text, query, !matchCase).size }
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(scheme.surface).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            query, { query = it; current = 0; view?.search(it, !matchCase) }, Modifier.weight(1f), singleLine = true,
+                            shape = RoundedCornerShape(14.dp), placeholder = { Text(vm.t("بحث", "Find")) },
+                            leadingIcon = { Glyph(R.drawable.gh_search, scheme.onSurfaceVariant, 16.dp) },
+                            suffix = { Text(if (count == 0) "0" else "⁦${minOf(current + 1, count)}/$count⁩", fontSize = 12.sp) },
+                        )
+                        IconButton(onClick = { go(-1) }, enabled = count > 0) { Glyph(R.drawable.gh_up, size = 18.dp) }
+                        IconButton(onClick = { go(1) }, enabled = count > 0) { Glyph(R.drawable.gh_down, size = 18.dp) }
+                    }
+                    OutlinedTextField(
+                        replacement, { replacement = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        shape = RoundedCornerShape(14.dp), placeholder = { Text(vm.t("استبدال بـ", "Replace with")) },
+                        leadingIcon = { Glyph(R.drawable.gh_sync, scheme.onSurfaceVariant, 16.dp) },
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = matchCase, onClick = { matchCase = !matchCase; current = 0; view?.search(query, !matchCase) }, label = { Text("Aa") })
+                        OutlinedButton(
+                            onClick = {
+                                val found = find()
+                                if (found.isEmpty()) return@OutlinedButton
+                                current = current.coerceIn(0, found.lastIndex)
+                                val at = found[current]
+                                state.remember(state.text, always = true)
+                                state.set(state.text.replaceRange(at, at + query.length, replacement))
+                                // Continue after the replaced text, even if it contains the search term.
+                                current = find().indexOfFirst { it >= at + replacement.length }.coerceAtLeast(0)
+                            },
+                            enabled = count > 0, modifier = Modifier.weight(1f),
+                        ) { Text(vm.t("استبدال", "Replace"), maxLines = 1) }
+                        Button(
+                            onClick = {
+                                val found = find()
+                                if (found.isEmpty()) return@Button
+                                state.remember(state.text, always = true)
+                                state.set(state.text.replace(query, replacement, ignoreCase = !matchCase))
+                                current = 0
+                                Toast.makeText(context, vm.t("استُبدل: ", "Replaced: ") + found.size, Toast.LENGTH_SHORT).show()
+                            },
+                            enabled = count > 0, modifier = Modifier.weight(1f),
+                        ) { Text(vm.t("الكل", "All") + " ($count)", maxLines = 1) }
+                    }
                 }
             }
             // A new view per file; replaced text is pushed into it without losing the scroll position.

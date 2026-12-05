@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun DownloadsButton(vm: MainViewModel) {
     val context = LocalContext.current
+    val storage = rememberStorageAccess()
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
@@ -56,7 +57,7 @@ fun DownloadsButton(vm: MainViewModel) {
             OutlinedButton(onClick = { Downloads.stop(context) }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_x, vm.t("إيقاف", "Stop")) }
         }
         if (state == DownloadState.FAILED || state == DownloadState.STOPPED) {
-            Button(onClick = { Downloads.retry() }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_sync, vm.t("إعادة المحاولة", "Retry")) }
+            Button(onClick = { if (storage.granted) Downloads.retry() else vm.askStorage = true }, modifier = Modifier.fillMaxWidth()) { IconLabel(R.drawable.gh_sync, vm.t("إعادة المحاولة", "Retry")) }
         }
         if (state != DownloadState.DONE) TextButton(
             onClick = {

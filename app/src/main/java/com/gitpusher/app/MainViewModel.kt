@@ -417,8 +417,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         storageChecks++
         val granted = hasStorageAccess(getApplication())
         val had = prefs.getBoolean("had_storage", false)
+        // Asked on the first start, and again whenever a granted permission disappears.
         if (granted) askStorage = false
-        else if (had) askStorage = true
+        else if (had || !prefs.getBoolean("asked_storage", false)) askStorage = true
+        prefs.edit().putBoolean("asked_storage", true).apply()
         // Remembered as false after asking once, so "Later" is not asked again on every return.
         if (granted != had) prefs.edit().putBoolean("had_storage", granted).apply()
     }
